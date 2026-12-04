@@ -39,6 +39,24 @@ const ICON = {
   X: '<rect x="3" y="3" width="18" height="18" rx="2" fill="#33435F" stroke="#6E93D6" stroke-width="1.2"/><path d="M3 3l18 18M21 3L3 21" stroke="#6E93D6" stroke-width="1"/>',
 };
 const svg = (sym, cls = 'obj') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[sym] || ''}</svg>`;
+// ---------- arte (atlante: ritratti, volti, texture delle caselle) ----------
+const ART = { url: 'zoonauti-arte.webp', W: 1800, H: 508 };
+const ART_IDX = { ursa: 0, rakka: 1, vex: 2, kiro: 3, strix: 4, pell: 5 };
+const TILE = { floor: [0, 1, 2], X: 3, D: 4, W: 5, V: 6 };
+function spr(x, y, w, h) {
+  return `background-image:url(${ART.url});background-size:${(ART.W / w) * 100}% ${(ART.H / h) * 100}%;background-position:${(x / (ART.W - w)) * 100}% ${(y / (ART.H - h)) * 100}%;`;
+}
+const portraitStyle = (hero) => spr(ART_IDX[hero] * 300, 0, 300, 380);
+const faceStyle = (hero) => spr(ART_IDX[hero] * 128, 380, 128, 128);
+const tileStyle = (j) => spr(768 + j * 128, 380, 128, 128);
+const hasArt = (hero) => S.art && ART_IDX[hero] != null;
+function cellTile(terr, c, r) {
+  if (!S.art) return '';
+  if (terr && TILE[terr] != null) return tileStyle(TILE[terr]);
+  return tileStyle((c * 7 + r * 13) % 5 === 0 ? TILE.floor[2] : TILE.floor[0]);
+}
+(() => { const img = new Image(); img.onload = () => { S.art = true; document.body.classList.add('art'); render(); }; img.src = ART.url; })();
+
 const ENEMY_COLOR = { R: '#E5484D', N: '#1b1b1b', G: '#7d8696', O1: '#E5873A', O2: '#E5873A', B: '#C4501F' };
 
 // ---------- invio azioni ----------
@@ -139,7 +157,7 @@ function statRow(f, up) {
 function heroCard(id, sel, taken, takenBy) {
   const h = HEROES[id];
   return `<div class="hero-card ${sel ? 'sel' : ''} ${taken ? 'taken' : ''}" data-act="pick" data-id="${id}">
-    <div class="avatar" style="background:${h.color}">${h.name[0]}</div>
+    ${hasArt(id) ? `<div class="portrait" style="${portraitStyle(id)};--hc:${h.color}"></div>` : `<div class="avatar" style="background:${h.color}">${h.name[0]}</div>`}
     <div class="hname">${h.name}</div><div class="hrole">${h.animal} · ${h.role}${takenBy ? ' · ' + esc(takenBy) : ''}</div>
     ${statRow(h.base)}
   </div>`;
@@ -151,6 +169,7 @@ function heroDetail(id) {
 
 function viewHome() {
   return `<div class="home">
+    <div class="home-art"></div>
     <div class="logo">ZOONAUTI</div>
     <div class="tag">Dungeon crawler a dadi sull'Arca dei Precursori</div>
     <div class="card stack">
@@ -252,10 +271,12 @@ function modMini(m) {
     const sym = map[c + ',' + r];
     let inner = ''; let bg = '';
     if (sym && 'RNG'.includes(sym)) inner = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="${ENEMY_COLOR[sym]}" stroke="#fff" stroke-width="1.5"/></svg>`;
-    else if (sym === 'W') bg = 'background:#05070C';
-    else if (sym === 'V') bg = 'background:#3A2556';
-    else if (sym === 'D') bg = 'background:#1f4a44';
+    else if (sym === 'W') bg = S.art ? tileStyle(TILE.W) : 'background:#05070C';
+    else if (sym === 'V') bg = S.art ? tileStyle(TILE.V) : 'background:#3A2556';
+    else if (sym === 'D') bg = S.art ? tileStyle(TILE.D) : 'background:#1f4a44';
+    else if (sym === 'X' && S.art) bg = tileStyle(TILE.X);
     else if (sym) inner = svg(sym, '');
+    if (!bg && S.art) bg = tileStyle(TILE.floor[0]);
     cells.push(`<div style="${bg}">${inner}</div>`);
   }
   const foes = ['R', 'N', 'G'].filter((k) => m.grid[k]).length;
@@ -285,7 +306,8 @@ function figureHtml(room, c) {
   const flash = S.anim ? S.anim.flash : {};
   for (const [pid, pos] of Object.entries(room.heroPos)) if (pos[0] === c[0] && pos[1] === c[1]) {
     const p = st.players.find((x) => x.id === pid);
-    return `<div class="fig hero ${pid === S.myId ? 'me' : ''} ${flash['h' + pid] ? 'hurt' : ''}" style="background:${HEROES[p.hero].color}">${HEROES[p.hero].name[0]}<span class="pv">${p.pv}</span></div>`;
+    const face = hasArt(p.hero);
+    return `<div class="fig hero ${face ? 'face' : ''} ${pid === S.myId ? 'me' : ''} ${flash['h' + pid] ? 'hurt' : ''}" style="background-color:${HEROES[p.hero].color};${face ? faceStyle(p.hero) : ''};--hc:${HEROES[p.hero].color}">${face ? '' : HEROES[p.hero].name[0]}<span class="pv">${p.pv}</span></div>`;
   }
   const e = room.enemies.find((x) => { const q = enemyPos(x); return q[0] === c[0] && q[1] === c[1] && !enemyHidden(x); });
   if (e) {
@@ -342,7 +364,7 @@ function viewRoom(me) {
   for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
     const k = c + ',' + r; const terr = room.terrain[k] || ''; const obj = room.objects[k];
     const fig = figureHtml(room, [c, r]);
-    cells += `<div class="cell ${terr} ${r === 4 ? 'entry' : ''} ${hl[k] || ''}" data-act="cell" data-c="${c}" data-r="${r}">${fig || (obj ? svg(obj) : (terr === 'X' ? svg('X') : ''))}</div>`;
+    cells += `<div class="cell ${terr} ${r === 4 ? 'entry' : ''} ${hl[k] || ''}" style="${cellTile(terr, c, r)}" data-act="cell" data-c="${c}" data-r="${r}">${fig || (obj ? svg(obj) : (terr === 'X' && !S.art ? svg('X') : ''))}</div>`;
   }
   const t = room.hs && room.hs[me.id];
   let panel = '';
@@ -511,7 +533,7 @@ function viewBag(me) {
 function viewSheet(me) {
   const h = HEROES[me.hero]; const f = E.heroForm(me);
   const ups = Object.entries(me.up).filter(([, v]) => v).map(([k, v]) => `${STAT_LABEL[k]} +${v}`).join(', ');
-  return `<div class="kicker">${me.evo ? 'Forma evoluta' : 'Forma base'}</div><h2 style="margin:4px 0 8px">${E.heroName(me)}</h2>
+  return `${hasArt(me.hero) ? `<div class="portrait big" style="${portraitStyle(me.hero)};--hc:${h.color}"></div>` : ''}<div class="kicker">${me.evo ? 'Forma evoluta' : 'Forma base'}</div><h2 style="margin:4px 0 8px">${E.heroName(me)}</h2>
     ${statRow(f, me.up)}
     ${ups ? `<p class="sub">Potenziamenti: ${ups}.</p>` : ''}
     <p><b style="color:var(--cyan)">${f.ability.name}</b> (una volta per turno, 1 Ossigeno): ${f.ability.text}</p>
@@ -561,9 +583,11 @@ const LEGEND = [
   ] },
 ];
 function legendIcon(k) {
+  if (k === 'mhero' && S.art) return `<div class="lg-cell"><div class="fig hero face me" style="${faceStyle('ursa')};--hc:#4FD1C5"><span class="pv">6</span></div></div>`;
   if (k[0] === 'm') return `<div class="lg-cell">${MINI[k.slice(1)]}</div>`;
-  if (k[0] === 't') return `<div class="lg-cell cell ${k === 'tentry' ? 'entry' : k.slice(1)}"></div>`;
-  if (k[0] === 'h') return `<div class="lg-cell cell ${k.slice(1)}"></div>`;
+  if (k[0] === 't') return `<div class="lg-cell cell ${k === 'tentry' ? 'entry' : k.slice(1)}" style="${k === 'tentry' ? cellTile('', 0, 0) : cellTile(k.slice(1), 0, 0)}"></div>`;
+  if (k === 'X' && S.art) return `<div class="lg-cell cell" style="${tileStyle(TILE.X)}"></div>`;
+  if (k[0] === 'h') return `<div class="lg-cell cell ${k.slice(1)}" style="${cellTile('', 1, 0)}"></div>`;
   return `<div class="lg-cell">${svg(k)}</div>`;
 }
 const legendRow = (it) => `<div class="lg-row">${legendIcon(it.k)}<div><b>${it.name}</b><div class="sub">${it.how}</div></div></div>`;
