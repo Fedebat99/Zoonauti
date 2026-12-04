@@ -1,6 +1,6 @@
 // Zoonauti – interfaccia e controllo partita
 import * as E from './engine.js';
-import { HEROES, ENEMIES, BOSSES, MODULES, ITEMS, SYMBOLS } from './data.js';
+import { HEROES, ENEMIES, BOSSES, MODULES, ITEMS, STAT_MAX } from './data.js';
 import { hostParty, joinParty } from './net.js';
 
 const app = document.getElementById('app');
@@ -11,7 +11,8 @@ const store = {
 const S = {
   screen: 'home', name: store.get('zoo_name') || '', mode: null, myId: null, state: null,
   lobby: null, net: null, code: '', pick: null, err: '',
-  ui: { mode: 'move', sel: [], info: null, modal: null, logOpen: false },
+  ui: { mode: 'move', sel: [], info: null, modal: null, asg: [0, 1, 2], asgKey: '', pickDie: null },
+  anim: null, lastEv: 0,
 };
 if (!store.get('zoo_pid')) store.set('zoo_pid', 'p' + Math.random().toString(36).slice(2, 10));
 const PID = store.get('zoo_pid') || ('p' + Math.random().toString(36).slice(2, 10));
@@ -96,7 +97,7 @@ async function joinWithCode(code) {
     S.net = await joinParty(code, {
       onMessage(msg) {
         if (msg.t === 'lobby') { S.lobby = msg.lobby; if (S.screen !== 'game') S.screen = 'lobby'; render(); }
-        else if (msg.t === 'state') { S.state = msg.state; S.screen = 'game'; render(); }
+        else if (msg.t === 'state') { const first = !S.state; S.state = msg.state; if (first) S.lastEv = msg.state.evSeq; S.screen = 'game'; render(); }
         else if (msg.t === 'err') toast(msg.msg);
       },
       onClose() { toast('Connessione con l\'host persa.'); },
@@ -125,16 +126,21 @@ function startParty() {
   S.state = E.newGame(S.lobby.players.map((p) => ({ id: p.id, name: p.name, hero: p.hero })));
   S.screen = 'game'; resetUi(); afterChange();
 }
-function resetUi() { S.ui = { mode: 'move', sel: [], info: null, modal: null, logOpen: false }; }
+function resetUi() { S.ui = { mode: 'move', sel: [], info: null, modal: null, asg: [0, 1, 2], asgKey: '', pickDie: null }; }
 function backHome() { if (S.net) { try { S.net.close(); } catch (e) { /* ignora */ } } S.net = null; S.mode = null; S.state = null; S.lobby = null; S.pick = null; S.screen = 'home'; resetUi(); render(); }
 
 // ---------- schermate ----------
+const STAT_LABEL = { vel: 'Velocità', att: 'Attacco', dif: 'Difesa', gitt: 'Gittata' };
+function statRow(f, up) {
+  const u = up || { vel: 0, att: 0, dif: 0, gitt: 0 };
+  return `<div class="stats">${[['PV', f.pv], ['VEL', f.vel + u.vel], ['ATT', f.att + u.att], ['DIF', f.dif + u.dif], ['GITT', f.gitt + u.gitt]].map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('')}</div>`;
+}
 function heroCard(id, sel, taken, takenBy) {
-  const h = HEROES[id]; const b = h.base;
+  const h = HEROES[id];
   return `<div class="hero-card ${sel ? 'sel' : ''} ${taken ? 'taken' : ''}" data-act="pick" data-id="${id}">
     <div class="avatar" style="background:${h.color}">${h.name[0]}</div>
     <div class="hname">${h.name}</div><div class="hrole">${h.animal} · ${h.role}${takenBy ? ' · ' + esc(takenBy) : ''}</div>
-    <div class="stats">${[['PV', b.pv], ['ATT', '+' + b.att], ['DAN', b.dan], ['DIF', b.dif], ['MOV', b.mov], ['GITT', b.gitt]].map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('')}</div>
+    ${statRow(h.base)}
   </div>`;
 }
 function heroDetail(id) {
@@ -145,7 +151,7 @@ function heroDetail(id) {
 function viewHome() {
   return `<div class="home">
     <div class="logo">ZOONAUTI</div>
-    <div class="tag">Dungeon crawler sull'Arca dei Precursori</div>
+    <div class="tag">Dungeon crawler a dadi sull'Arca dei Precursori</div>
     <div class="card stack">
       <label class="kicker" for="nm">Il tuo nome</label>
       <input id="nm" class="field" maxlength="16" value="${esc(S.name)}" placeholder="Nome" autocomplete="off">
@@ -185,8 +191,14 @@ function viewLobby() {
     <div class="kicker">Scegli il tuo eroe</div>
     <div class="heroes">${Object.keys(HEROES).map((id) => { const t = takenBy(id); return heroCard(id, me && me.hero === id, !!t, t && t.name); }).join('')}</div>
     ${me && me.hero ? heroDetail(me.hero) : ''}
-    ${S.mode === 'host' ? `<button class="btn primary" data-act="start-party" ${L.players.length >= 1 ? '' : 'disabled'}>Inizia la partita (${L.players.length}/4)</button>` : '<div class="center muted">In attesa che l\'host avvii la partita…</div>'}
+    ${S.mode === 'host' ? `<button class="btn primary" data-act="start-party">Inizia la partita (${L.players.length}/4)</button>` : '<div class="center muted">In attesa che l\'host avvii la partita…</div>'}
   </div>`;
+}
+
+// ---------- dadi ----------
+const PIPS = { 1: [[12, 12]], 2: [[7, 7], [17, 17]], 3: [[7, 7], [12, 12], [17, 17]], 4: [[7, 7], [17, 7], [7, 17], [17, 17]], 5: [[7, 7], [17, 7], [12, 12], [7, 17], [17, 17]], 6: [[7, 6], [17, 6], [7, 12], [17, 12], [7, 18], [17, 18]] };
+function dieSvg(n, fill = '#EEF2F7', pip = '#0E1626') {
+  return `<svg viewBox="0 0 24 24" class="die"><rect x="1" y="1" width="22" height="22" rx="5" fill="${fill}"/>${(PIPS[n] || []).map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.2" fill="${pip}"/>`).join('')}</svg>`;
 }
 
 // ---------- gioco ----------
@@ -198,21 +210,21 @@ function chips(p) {
 function viewGame() {
   const st = S.state; const me = myPlayer();
   if (!me) return '<div class="center muted">Caricamento…</div>';
-  if (st.phase === 'won' || st.phase === 'lost') return viewEnd();
-  const ponte = st.phase === 'boss' ? 'Ponte di comando' : 'Ponte ' + ['', 'I', 'II', 'III'][st.ponte];
+  if ((st.phase === 'won' || st.phase === 'lost') && !S.anim) return viewEnd();
+  const ponte = st.bossRoom ? 'Ponte di comando' : 'Ponte ' + ['', 'I', 'II', 'III'][Math.min(3, st.ponte)];
   let main = '';
-  if (st.phase === 'boss') main = viewRoom(me);
+  if (st.bossRoom) main = viewRoom(me);
   else if (me.stage === 'choose') main = viewChoose(me);
   else if (me.stage === 'room') main = viewRoom(me);
   else main = viewWait(me);
   return `<div class="topbar">
-      <div data-act="sheet" style="cursor:pointer"><div class="title-sm">${E.heroName(me)}</div><div class="sub">${ponte} · Modulo ${Math.min(me.done + 1, 3)}/3</div></div>
+      <div data-act="sheet" style="cursor:pointer"><div class="title-sm">${E.heroName(me)}</div><div class="sub">${ponte}${st.phase === 'explore' ? ' · Modulo ' + Math.min(me.done + 1, 3) + '/3' : ''}</div></div>
       <div class="hud">${chips(me)}</div>
     </div>
     ${main}
     ${viewParty()}
     <div class="log" id="log">${st.log.slice(-40).map((l) => `<div class="${l.pid === S.myId ? 'mine' : ''}">${esc(l.t)}</div>`).join('')}</div>
-    ${viewModal(me)}`;
+    ${S.anim ? '' : viewModal(me)}`;
 }
 function viewEnd() {
   const won = S.state.phase === 'won';
@@ -254,7 +266,7 @@ function viewChoose(me) {
     <div class="choices ${list.length > 2 ? 'three' : ''}">${list.map((m) => { const mm = modMini(m); return `<div class="modcard" data-act="choose" data-id="${m.id}"><div class="mname">${m.name}</div><div class="sub">${mm.foes ? mm.foes + (mm.foes > 1 ? ' nemici' : ' nemico') : 'nessun nemico'}</div><div class="mini">${mm.cells}</div></div>`; }).join('')}</div>
     <div class="hint">Entrare costa 1 Ossigeno.</div>`;
 }
-function viewWait(me) {
+function viewWait() {
   const others = S.state.players.filter((p) => p.stage !== 'wait').map((p) => esc(p.name));
   return `<div class="card center stack" style="margin:16px 0">
     <div class="kicker">Ascensore</div>
@@ -264,16 +276,20 @@ function viewWait(me) {
   </div>`;
 }
 
-function figureHtml(room, c, me) {
+// posizioni durante l'animazione del turno nemico
+function enemyPos(e) { return (S.anim && S.anim.pos[e.uid]) || e.pos; }
+function enemyHidden(e) { return S.anim && S.anim.hidden.includes(e.uid); }
+function figureHtml(room, c) {
   const st = S.state;
+  const flash = S.anim ? S.anim.flash : {};
   for (const [pid, pos] of Object.entries(room.heroPos)) if (pos[0] === c[0] && pos[1] === c[1]) {
     const p = st.players.find((x) => x.id === pid);
-    return `<div class="fig hero ${pid === S.myId ? 'me' : ''}" style="background:${HEROES[p.hero].color}">${HEROES[p.hero].name[0]}<span class="pv">${p.pv}</span></div>`;
+    return `<div class="fig hero ${pid === S.myId ? 'me' : ''} ${flash['h' + pid] ? 'hurt' : ''}" style="background:${HEROES[p.hero].color}">${HEROES[p.hero].name[0]}<span class="pv">${p.pv}</span></div>`;
   }
-  const e = room.enemies.find((x) => x.pos[0] === c[0] && x.pos[1] === c[1]);
+  const e = room.enemies.find((x) => { const q = enemyPos(x); return q[0] === c[0] && q[1] === c[1] && !enemyHidden(x); });
   if (e) {
     const name = e.boss ? BOSSES[e.bossId].name : ENEMIES[e.type].name;
-    return `<div class="fig enemy ${e.boss ? 'boss' : ''}" style="background:${ENEMY_COLOR[e.color]}"><span class="lbl">${esc(name.split(' ')[0].slice(0, 5))}</span><span class="pv">${e.pv}</span></div>`;
+    return `<div class="fig enemy ${e.boss ? 'boss' : ''} ${flash['e' + e.uid] ? 'atk' : ''}" style="background:${ENEMY_COLOR[e.color]}"><span class="lbl">${esc(name.split(' ')[0].slice(0, 5))}</span><span class="pv">${e.pv}</span></div>`;
   }
   const d = room.drones.find((x) => x.pos[0] === c[0] && x.pos[1] === c[1]);
   if (d) return `<div class="fig drone">D<span class="pv">${d.hp}</span></div>`;
@@ -281,25 +297,29 @@ function figureHtml(room, c, me) {
 }
 function highlights(me, room) {
   const st = S.state; const hl = {}; const mode = S.ui.mode;
-  const combat = st.phase === 'boss' || room.inCombat;
-  if (!E.isMyTurn(st, me)) return hl;
+  if (S.anim) return hl;
+  const combat = E.inCombat(st, room);
+  if (!E.isMyTurn(st, me) || me.pending) return hl;
   const myPos = room.heroPos[me.id]; if (!myPos) return hl;
-  if (combat && room.actions <= 0) return hl;
+  const t = combat ? room.hs[me.id] : null;
+  if (combat && (!t || t.phase !== 'act')) return hl;
   if (mode === 'move') {
-    const r = E.reachable(st, me, room, combat ? E.heroStats(st, me, room).mov : null);
+    const r = E.reachable(st, me, room, combat ? t.vel : null);
     for (const k of Object.keys(r)) hl[k] = 'hl';
-  } else if (mode === 'attack') {
-    for (const uid of E.attackTargets(st, me)) { const e = room.enemies.find((x) => x.uid === uid); hl[E.K(e.pos)] = 'hlr'; }
+    if (combat) for (const uid of E.attackTargets(st, me)) { const e = room.enemies.find((x) => x.uid === uid); if (t.att >= E.attackCost(st, me, room, e)) hl[E.K(e.pos)] = 'hlr'; }
   } else if (mode === 'ab-target' || mode === 'granata') {
-    const range = mode === 'granata' || E.heroForm(me).ability.id === 'tempesta' ? 3 : E.heroStats(st, me, room).gitt;
-    for (const e of room.enemies) if (E.dist(e.pos, myPos) <= range && (mode === 'granata' || E.los(room, myPos, e.pos, me.hero === 'kiro' && me.evo))) hl[E.K(e.pos)] = 'hlr';
+    const gitt = E.heroStats(st, me, room).gitt;
+    for (const e of room.enemies) {
+      const ok = mode === 'granata' ? E.dist(e.pos, myPos) <= 3 : E.rng(e.pos, myPos) <= gitt && (E.heroForm(me).ability.id === 'perforante' || E.los(room, myPos, e.pos));
+      if (ok) hl[E.K(e.pos)] = 'hlr';
+    }
   } else if (mode === 'ab-cell') {
     const id = E.heroForm(me).ability.id;
     for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
       const cell = [c, r]; const k = E.K(cell);
       if (room.terrain[k] === 'X' || room.terrain[k] === 'W' || occupied(room, cell)) continue;
       if (id === 'carica') { const dx = c - myPos[0], dy = r - myPos[1]; const len = Math.max(Math.abs(dx), Math.abs(dy)); if (len && len <= (me.evo ? 5 : 4) && (!dx || !dy || Math.abs(dx) === Math.abs(dy))) hl[k] = 'hla'; }
-      else if (id === 'drone') { const mine = room.drones.filter((d) => d.owner === me.id); if (E.dist(cell, myPos) <= 2 || mine.some((d) => E.dist(d.pos, cell) <= 3)) hl[k] = 'hla'; }
+      else if (id === 'drone') { const mine = room.drones.filter((d) => d.owner === me.id); const full = mine.length >= (me.evo ? 2 : 1); if ((!full && E.dist(cell, myPos) <= 2) || mine.some((d) => E.dist(d.pos, cell) <= 3)) hl[k] = 'hla'; }
     }
   } else if (mode === 'ab-two') {
     const id = E.heroForm(me).ability.id;
@@ -312,69 +332,147 @@ function highlights(me, room) {
 const occupied = (room, c) => Object.values(room.heroPos).some((p) => p[0] === c[0] && p[1] === c[1]) || room.enemies.some((e) => e.pos[0] === c[0] && e.pos[1] === c[1]) || room.drones.some((d) => d.pos[0] === c[0] && d.pos[1] === c[1]);
 
 function viewRoom(me) {
-  const st = S.state; const room = E.roomOf(st, me);
+  const st = S.state; const room = st.bossRoom || E.roomOf(st, me);
   if (!room) return '';
-  const combat = st.phase === 'boss' || room.inCombat;
+  const combat = E.inCombat(st, room) || !!S.anim;
   const myTurn = E.isMyTurn(st, me);
   const hl = highlights(me, room);
   let cells = '';
   for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
     const k = c + ',' + r; const terr = room.terrain[k] || ''; const obj = room.objects[k];
-    const fig = figureHtml(room, [c, r], me);
+    const fig = figureHtml(room, [c, r]);
     cells += `<div class="cell ${terr} ${r === 4 ? 'entry' : ''} ${hl[k] || ''}" data-act="cell" data-c="${c}" data-r="${r}">${fig || (obj ? svg(obj) : (terr === 'X' ? svg('X') : ''))}</div>`;
   }
+  const t = room.hs && room.hs[me.id];
+  let panel = '';
+  if (S.anim) panel = `<div class="enemyturn">${esc(S.anim.text)}</div>`;
+  else if (!combat) panel = freePanel(me, room);
+  else if (st.phase === 'boss' && !myTurn) { const cur = st.players.find((x) => x.id === room.order[room.turn]); panel = `<div class="card center"><div class="kicker">Turno di ${esc(cur.name)}</div><div class="sub">Quando tutti avranno giocato, toccherà ai nemici.</div></div>`; }
+  else if (t && t.phase === 'energy') panel = energyPanel(me, room, t);
+  else if (t) panel = actPanel(me, room, t);
+  return `<div class="row" style="justify-content:space-between"><div class="kicker">${esc(room.name)}</div><div class="sub">${combat ? (st.phase === 'boss' ? 'Round ' + room.round : 'Turno ' + room.round) : 'Stanza libera'}</div></div>
+    <div class="board-wrap"><div class="board">${cells}</div></div>
+    ${panel}
+    ${combat ? enemyList(room) : ''}`;
+}
+function freePanel(me, room) {
   const ab = E.heroForm(me).ability;
-  const stats = E.heroStats(st, me, room);
-  let turnInfo = '';
-  if (st.phase === 'boss') {
-    const alive = st.players.filter((x) => !x.ko); const cur = alive[room.turn % alive.length];
-    turnInfo = myTurn ? `Tocca a te · azioni ${room.actions}/2` : `Turno di ${esc(cur.name)}`;
-  } else turnInfo = combat ? `Round ${room.round} · azioni ${room.actions}/2` : 'Stanza libera: raccogli ciò che vuoi ed esci';
-  const onShop = room.objects[E.K(room.heroPos[me.id] || [9, 9])] === 'M' && !combat;
+  const onShop = room.objects[E.K(room.heroPos[me.id] || [9, 9])] === 'M';
+  const btn = (act, label, cls = '') => `<button class="btn small ${cls}" data-act="${act}">${label}</button>`;
+  return `<div class="hint">${S.ui.mode === 'interact' ? 'Tocca uno scrigno sigillato adiacente.' : 'Stanza libera: tocca una casella per muoverti e raccogliere gli oggetti.'}</div>
+    <div class="actions">${btn('bag', 'Zaino')}${['cura', 'rinascita'].includes(ab.id) ? btn('m-ability', esc(ab.name)) : btn('m-interact', 'Interagisci', S.ui.mode === 'interact' ? 'active' : '')}${onShop ? btn('shop', 'Mercante', 'warn') : ''}${btn('exit', 'Esci dalla stanza', 'primary')}</div>`;
+}
+function energyPanel(me, room, t) {
+  if (S.ui.asgKey !== String(t.rid)) { S.ui.asg = defaultAssign(t.dice); S.ui.asgKey = String(t.rid); S.ui.pickDie = null; }
+  const tot = E.heroTotals(S.state, me, room, S.ui.asg); const base = E.heroStats(S.state, me, room);
+  const slots = ['vel', 'att', 'dif'].map((k, i) => {
+    const die = S.ui.asg[i];
+    return `<div class="slot ${S.ui.pickDie === i ? 'sel' : ''}" data-act="slot" data-i="${i}">
+      <div class="slabel">${STAT_LABEL[k]}</div>
+      <div class="sdie">${dieSvg(t.dice[die])}</div>
+      <div class="stot">${base[k]} + ${t.dice[die]}${k === 'vel' && t.net ? ' − 2' : ''} = <b>${tot[k]}</b></div>
+    </div>`;
+  }).join('');
+  const extra = [];
+  if (me.hero === 'vex' && t.flips < (me.evo ? 2 : 1)) extra.push(`<button class="btn small" data-act="flip" ${S.ui.pickDie == null ? 'disabled' : ''}>Scaltra: gira il dado scelto</button>`);
+  if (me.hero === 'strix' && (room.perCombat['riav' + me.id] || 0) < (me.evo ? 2 : 1)) extra.push('<button class="btn small" data-act="reroll">Riavvolgere: ritira</button>');
+  if (me.items.some((x) => x.id === 'occhio' && x.eq && !x.ex)) extra.push('<button class="btn small" data-act="reroll-occhio">Occhio del Vuoto: ritira</button>');
+  return `<div class="card energy">
+      <div class="kicker center">Energia · assegna i dadi</div>
+      <div class="sub center" style="margin:4px 0 8px">Tocca due dadi per scambiarli. Velocità per muoverti, Attacco per ferire, Difesa contro il turno nemico.</div>
+      <div class="slots">${slots}</div>
+      ${extra.length ? `<div class="row wrap" style="justify-content:center;margin-top:8px">${extra.join('')}</div>` : ''}
+      <button class="btn primary" data-act="assign" style="width:100%;margin-top:10px">Conferma ed entra in azione</button>
+    </div>`;
+}
+function defaultAssign(dice) {
+  // il dado più alto in Attacco, il medio in Difesa, il più basso in Velocità
+  const idx = [0, 1, 2].sort((a, b) => dice[b] - dice[a]);
+  return [idx[2], idx[0], idx[1]];
+}
+function actPanel(me, room, t) {
+  const ab = E.heroForm(me).ability;
   const btn = (act, label, cls = '', dis = false) => `<button class="btn small ${cls}" data-act="${act}" ${dis ? 'disabled' : ''}>${label}</button>`;
   const mode = S.ui.mode;
-  let actions;
-  if (combat) {
-    const no = !myTurn;
-    actions = btn('m-move', 'Muovi', mode === 'move' ? 'active' : '', no) + btn('m-attack', 'Attacca', mode === 'attack' ? 'active' : '', no)
-      + btn('m-ability', esc(ab.name), mode.startsWith('ab') ? 'active' : '', no || room.abilityUsed[me.id]) + btn('bag', 'Zaino') + btn('m-interact', 'Interagisci', mode === 'interact' ? 'active' : '', no)
-      + btn('end', 'Fine turno', 'warn', no);
-  } else {
-    actions = btn('bag', 'Zaino') + (['cura', 'rinascita'].includes(ab.id) ? btn('m-ability', esc(ab.name)) : btn('m-interact', 'Interagisci', mode === 'interact' ? 'active' : ''))
-      + (onShop ? btn('shop', 'Mercante', 'warn') : '') + btn('exit', 'Esci dalla stanza', 'primary');
-  }
-  const info = S.ui.info ? enemyInfo(room, S.ui.info) : '';
-  return `<div class="row" style="justify-content:space-between"><div class="kicker">${esc(room.name)}</div><div class="sub">Att +${stats.att} · Dan ${stats.dan} · Dif ${stats.dif} · Gitt ${stats.gitt}</div></div>
-    <div class="board-wrap"><div class="board">${cells}</div></div>
-    <div class="hint">${hintText(me, room)}</div>
-    <div class="sub center" style="margin-bottom:8px">${turnInfo}</div>
-    <div class="actions">${actions}</div>${info}`;
+  const abDis = t.ability;
+  return `<div class="points">
+      <div class="pt"><span>Velocità</span><b>${t.vel}</b></div>
+      <div class="pt"><span>Attacco</span><b>${t.att}</b></div>
+      <div class="pt"><span>Difesa</span><b>${t.dif}</b></div>
+    </div>
+    <div class="hint">${hintText(me, room, t)}</div>
+    <div class="actions">${btn('m-ability', esc(ab.name) + ' · 1 O₂', mode.startsWith('ab') ? 'active' : '', abDis)}${btn('bag', 'Zaino')}${btn('m-interact', 'Interagisci', mode === 'interact' ? 'active' : '')}${mode !== 'move' ? btn('m-move', 'Annulla') : ''}${btn('end', 'Fine turno', 'warn')}</div>`;
 }
-function hintText(me, room) {
+function hintText(me, room, t) {
   const m = S.ui.mode; const id = E.heroForm(me).ability.id;
-  if ((S.state.phase === 'boss' || room.inCombat) && !E.isMyTurn(S.state, me)) return 'Attendi il tuo turno.';
-  if ((S.state.phase === 'boss' || room.inCombat) && room.actions <= 0) return 'Azioni finite: tocca Fine turno.';
-  if (m === 'attack') return 'Tocca un nemico evidenziato in rosso.';
   if (m === 'ab-target' || m === 'granata') return 'Tocca il nemico bersaglio.';
   if (m === 'ab-cell') return id === 'carica' ? 'Tocca la casella d\'arrivo della Carica (in linea retta).' : 'Tocca la casella del drone.';
   if (m === 'ab-two') return S.ui.sel.length ? 'Tocca la seconda figura.' : 'Tocca la prima figura da scambiare.';
-  if (m === 'interact') return 'Tocca uno scrigno sigillato o un terminale adiacente.';
-  return (S.state.phase === 'boss' || room.inCombat) ? 'Tocca una casella evidenziata per muoverti, o un nemico per vederne la carta.' : 'Tocca una casella per muoverti e raccogliere gli oggetti.';
+  if (m === 'interact') return 'Tocca uno scrigno sigillato o un terminale adiacente (2 Velocità).';
+  const can = E.attackTargets(S.state, me).map((u) => room.enemies.find((e) => e.uid === u)).filter((e) => t.att >= E.attackCost(S.state, me, room, e));
+  if (can.length) return 'Rosso = puoi colpire (1 danno per tocco). Azzurro = puoi muoverti (2 dritto, 3 in diagonale).';
+  return 'Azzurro = puoi muoverti (2 dritto, 3 in diagonale). Quando hai finito tocca Fine turno.';
 }
-function enemyInfo(room, uid) {
-  const e = room.enemies.find((x) => x.uid === uid); if (!e) return '';
-  if (e.boss) { const b = BOSSES[e.bossId]; return `<div class="card enemyinfo" style="margin-top:10px"><b>${b.name}</b> · PV ${e.pv}/${e.pvMax} · Att +${b.att} · Dan ${b.dan} · Dif ${b.dif} · Mov ${b.mov} · Gitt ${b.gitt}<br><span class="muted">Fase 1: ${b.f1}<br>Fase 2: ${b.f2}${room.phase2 ? ' (attiva)' : ''}</span></div>`; }
-  const d = ENEMIES[e.type];
-  return `<div class="card enemyinfo" style="margin-top:10px"><b>${d.name}</b> <span class="muted">(${d.fam}, ${d.tier})</span><br>PV ${e.pv}/${e.pvMax} · Att +${d.att} · Dan ${d.dan} · Dif ${d.dif} · Mov ${d.mov} · Gitt ${d.gitt}<br><span class="muted">${d.text} · Premio ${d.px} PX</span></div>`;
+function enemyList(room) {
+  const st = S.state;
+  const rows = room.enemies.filter((e) => !enemyHidden(e)).map((e) => {
+    const es = E.enemyStats(st, room, e); const d = e.boss ? BOSSES[e.bossId] : ENEMIES[e.type];
+    const extra = e.boss ? `Fase ${room.phase2 ? '2' : '1'}: ${room.phase2 ? d.f2 : d.f1}` : d.text;
+    return `<div class="erow"><span class="edot" style="background:${ENEMY_COLOR[e.color]}"></span><div><b>${esc(d.name)}</b> · ♥ ${e.pv}/${e.pvMax}<br><span class="muted">Vel ${es.vel} · Att ${es.att} · Dif ${es.dif} · Gitt ${es.gitt}${e.skip ? ' · salta il turno' : ''}</span><br><span class="sub">${esc(extra)}</span></div></div>`;
+  }).join('');
+  return `<div class="card enemyinfo" style="margin-top:10px"><div class="kicker" style="margin-bottom:6px">Nemici</div>${rows || '<span class="muted">Nessuno</span>'}</div>`;
+}
+
+// ---------- turno nemico animato ----------
+function maybeAnimate() {
+  const st = S.state; if (!st || S.anim) return;
+  if (st.evSeq <= S.lastEv) return;
+  const me = myPlayer();
+  const room = st.bossRoom || (me && me.room);
+  S.lastEv = st.evSeq;
+  if (!room || !room.events || room.evId !== st.evSeq || !room.events.length) return;
+  const evs = room.events.filter((e) => ['move', 'atk', 'dmg', 'spawn', 'skip'].includes(e.t));
+  if (!evs.length) return;
+  const pos = {}; const hidden = [];
+  for (const ev of evs) {
+    if (ev.t === 'move' && !pos[ev.uid]) pos[ev.uid] = ev.from;
+    if (ev.t === 'spawn') hidden.push(ev.uid);
+  }
+  S.anim = { pos, hidden, flash: {}, text: 'Turno dei nemici…', queue: [...evs] };
+  render();
+  setTimeout(stepAnim, 550);
+}
+function stepAnim() {
+  const a = S.anim; if (!a) return;
+  a.flash = {};
+  const ev = a.queue.shift();
+  if (!ev) { S.anim = null; render(); return; }
+  const room = S.state.bossRoom || (myPlayer() || {}).room;
+  const en = room && room.enemies.find((e) => e.uid === ev.uid);
+  const nm = en ? (en.boss ? BOSSES[en.bossId].name.split(',')[0] : ENEMIES[en.type].name) : 'Nemico';
+  const pname = (pid) => { const p = S.state.players.find((x) => x.id === pid); return p ? p.name : ''; };
+  let wait = 600;
+  if (ev.t === 'move') { a.pos[ev.uid] = ev.to; a.text = `${nm} si muove.`; }
+  else if (ev.t === 'spawn') { a.hidden = a.hidden.filter((u) => u !== ev.uid); a.text = `Compare ${nm}!`; }
+  else if (ev.t === 'skip') { a.text = `${nm} salta il turno.`; wait = 500; }
+  else if (ev.t === 'atk') { a.flash['e' + ev.uid] = 1; if (ev.to) a.flash['h' + ev.to] = 1; a.text = ev.to ? `${nm} attacca ${pname(ev.to)}.` : `${nm} attacca un drone.`; }
+  else if (ev.t === 'dmg') { a.flash['h' + ev.pid] = 1; a.text = `${pname(ev.pid)}: Attacco ${ev.sum} ÷ Difesa ${ev.dif} = ${ev.n} ${ev.n === 1 ? 'danno' : 'danni'}.`; wait = 1300; }
+  render();
+  setTimeout(stepAnim, wait);
 }
 
 // ---------- finestre ----------
 function viewModal(me) {
   const m = S.ui.modal;
   if (me.pending) {
-    if (me.pending.type === 'altare') return modal(`<div class="kicker">Altare dei Precursori</div><p>Vuoi offrire 2 PV per ottenere una Scintilla?</p><div class="row"><button class="btn primary" data-act="ans-yes" style="flex:1">Offri 2 PV</button><button class="btn" data-act="ans-no" style="flex:1">No</button></div>`);
+    if (me.pending.type === 'reward') {
+      const f = E.heroForm(me);
+      const opts = ['vel', 'att', 'dif', 'gitt'].map((k) => { const v = f[k] + me.up[k]; const max = v >= STAT_MAX[k]; return `<button class="btn" data-act="reward" data-k="${k}" ${max ? 'disabled' : ''}>${STAT_LABEL[k]} ${v} → ${max ? 'max' : v + 1}</button>`; }).join('');
+      return modal(`<div class="kicker">Stanza conquistata!</div><p>Scegli una ricompensa: potenzia un'abilità <b>oppure</b> curati completamente.</p><div class="rewards">${opts}</div><button class="btn primary" data-act="reward-heal" style="width:100%;margin-top:10px">Cura completa (♥ ${me.pv} → ${E.pvMax(me)})</button>`, false);
+    }
+    if (me.pending.type === 'altare') return modal(`<div class="kicker">Altare dei Precursori</div><p>Vuoi offrire 2 PV per ottenere una Scintilla?</p><div class="row"><button class="btn primary" data-act="ans-yes" style="flex:1">Offri 2 PV</button><button class="btn" data-act="ans-no" style="flex:1">No</button></div>`, false);
     if (me.pending.type === 'shopItem') {
-      return modal(`<div class="kicker">Il Pangolino ti mostra</div>${me.pending.options.map((id, i) => { const it = ITEMS[id]; const cost = Math.max(1, it.value - (me.hero === 'brann' ? 1 : 0)); return `<div class="item"><div><div class="iname">${it.name}</div><div class="itext">${it.text}</div></div><button class="btn small primary" data-act="buy-item" data-i="${i}" ${me.px >= cost ? '' : 'disabled'}>${cost} PX</button></div>`; }).join('')}<button class="btn" data-act="buy-none" style="width:100%;margin-top:12px">Non compro</button>`);
+      return modal(`<div class="kicker">Il Pangolino ti mostra</div>${me.pending.options.map((id, i) => { const it = ITEMS[id]; const cost = Math.max(1, it.value - (me.hero === 'brann' ? 1 : 0)); return `<div class="item"><div><div class="iname">${it.name}</div><div class="itext">${it.text}</div></div><button class="btn small primary" data-act="buy-item" data-i="${i}" ${me.px >= cost ? '' : 'disabled'}>${cost} PX</button></div>`; }).join('')}<button class="btn" data-act="buy-none" style="width:100%;margin-top:12px">Non compro</button>`, false);
     }
   }
   if (!m) return '';
@@ -389,7 +487,7 @@ function viewModal(me) {
   if (m === 'rules') return modal(RULES);
   return '';
 }
-const modal = (inner) => `<div class="modal-bg" data-act="close-bg"><div class="modal">${inner}</div></div>`;
+const modal = (inner, closable = true) => `<div class="modal-bg" data-act="${closable ? 'close-bg' : 'noop'}"><div class="modal">${inner}</div></div>`;
 function viewBag(me) {
   const st = S.state; const room = E.roomOf(st, me);
   const onShop = room && room.objects[E.K(room.heroPos[me.id] || [9, 9])] === 'M' && !room.inCombat && st.phase !== 'boss';
@@ -405,32 +503,38 @@ function viewBag(me) {
     b += `<button class="btn small" data-act="discard" data-i="${i}">✕</button>`;
     return `<div class="item"><div><div class="iname">${d.name} ${it.eq ? '<span class="badge">EQUIPAGGIATO</span>' : ''} ${it.ex ? '<span class="badge ex">ESAURITO</span>' : ''}</div><div class="itext">${d.type} · ${d.text}</div></div><div class="row wrap" style="justify-content:flex-end">${b}</div></div>`;
   }).join('');
-  return `<div class="kicker">Zaino di ${E.heroName(me)}</div><p class="sub">1 arma, 1 corazza, 1 artefatto equipaggiati e 2 posti nello zaino.${room && (st.phase === 'boss' || room.inCombat) ? ' In combattimento usare o equipaggiare costa 1 azione.' : ''}</p>${rows || '<p class="muted">Nessun Reperto.</p>'}<button class="btn" data-act="close" style="width:100%;margin-top:12px">Chiudi</button>`;
+  return `<div class="kicker">Zaino di ${E.heroName(me)}</div><p class="sub">1 arma, 1 corazza, 1 artefatto equipaggiati e 2 posti nello zaino. Usare ed equipaggiare non costa punti.</p>${rows || '<p class="muted">Nessun Reperto.</p>'}<button class="btn" data-act="close" style="width:100%;margin-top:12px">Chiudi</button>`;
 }
 function viewSheet(me) {
   const h = HEROES[me.hero]; const f = E.heroForm(me);
+  const ups = Object.entries(me.up).filter(([, v]) => v).map(([k, v]) => `${STAT_LABEL[k]} +${v}`).join(', ');
   return `<div class="kicker">${me.evo ? 'Forma evoluta' : 'Forma base'}</div><h2 style="margin:4px 0 8px">${E.heroName(me)}</h2>
-    <div class="stats">${[['PV', f.pv], ['ATT', '+' + f.att], ['DAN', f.dan], ['DIF', f.dif], ['MOV', f.mov], ['GITT', f.gitt]].map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('')}</div>
-    <p><b style="color:var(--cyan)">${f.ability.name}</b> (1 azione, 1 Ossigeno, una volta per round): ${f.ability.text}</p>
+    ${statRow(f, me.up)}
+    ${ups ? `<p class="sub">Potenziamenti: ${ups}.</p>` : ''}
+    <p><b style="color:var(--cyan)">${f.ability.name}</b> (una volta per turno, 1 Ossigeno): ${f.ability.text}</p>
     <p><b>${f.talent.name}</b>: ${f.talent.text}</p>
     ${me.evo ? '' : `<p class="muted">Scintilla (${me.scint}/4): ${h.base.spark}</p>`}
-    <p class="sub">Livello 2 a 5 PX: +1 Att${me.lvl2 ? ' (raggiunto)' : ''}.</p>
     <button class="btn" data-act="close" style="width:100%">Chiudi</button>`;
 }
 const RULES = `<div class="kicker">Come si gioca</div>
   <p>Attraversi i tre Ponti dell'Arca: in ogni Ponte visiti 3 stanze, scegliendo ogni volta tra 2 carte. Poi affronti il Boss nel Ponte di comando.</p>
-  <p><b>Ossigeno:</b> ogni stanza costa 1, ogni abilità costa 1. Si ricarica all'Ascensore. A 0 perdi PV.</p>
-  <p><b>Combattimento:</b> hai 2 azioni per round (muovi, attacca, abilità, zaino, interagisci). Attacco = 2 dadi + Att contro la Dif del nemico: se colpisci infliggi il tuo Dan, +1 con un doppio. Poi agiscono i nemici.</p>
-  <p><b>Oggetti nella stanza:</b> entra nella casella per raccoglierli. Scrigno sigillato e terminale si attivano da adiacente.</p>
+  <p><b>Il turno, in quattro fasi.</b></p>
+  <p><b>1. Energia.</b> Tiri 3 dadi e ne assegni uno a Velocità, uno ad Attacco e uno a Difesa. Il valore del dado si somma alla tua abilità per questo turno.</p>
+  <p><b>2. Eroe.</b> Spendi i punti come vuoi e in qualsiasi ordine. Muoverti costa 2 Velocità in orizzontale o verticale e 3 in diagonale. Per infliggere 1 danno a un nemico in gittata e in vista spendi punti Attacco pari alla sua Difesa: puoi colpire più volte finché hai punti. Una volta per turno puoi usare la tua abilità speciale (1 Ossigeno).</p>
+  <p><b>3. Movimento dei nemici.</b> Ogni nemico, dal più vicino, cerca la casella da cui colpirti restando il più lontano possibile, senza superare la sua Velocità.</p>
+  <p><b>4. Attacco dei nemici.</b> Si sommano gli Attacchi di tutti i nemici che ti hanno in gittata e in vista e si dividono per la tua Difesa, per difetto: quello è il danno che subisci.</p>
+  <p><b>Gittata:</b> si conta come il movimento. Gittata 2 = solo le caselle accanto in linea retta; 3 = anche in diagonale; 4 = due caselle in linea retta.</p>
+  <p><b>Dopo ogni scontro</b> scegli: +1 a un'abilità <i>oppure</i> cura completa.</p>
+  <p><b>Ossigeno:</b> ogni stanza costa 1 e ogni abilità speciale 1. Si ricarica all'Ascensore. A 0 perdi PV.</p>
   <p><b>Scintille:</b> compi l'impresa del tuo eroe o arriva all'Ascensore: a 4 ti evolvi.</p>
   <p><b>Soccorsi:</b> la squadra ne ha una scorta comune. Se un eroe va KO senza Soccorsi, la missione fallisce.</p>
-  <p><b>Multigiocatore:</b> ognuno esplora il suo percorso; vi ritrovate all'Ascensore e combattete insieme il Boss, che cresce con la squadra.</p>
+  <p><b>Multigiocatore:</b> ognuno esplora il suo percorso; vi ritrovate all'Ascensore e combattete insieme il Boss, giocando a turno prima del turno dei nemici. Il Boss attacca tutti gli eroi a portata.</p>
   <button class="btn" data-act="close" style="width:100%">Chiudi</button>`;
 
 // ---------- render ----------
 function render() {
-  const prevScroll = document.getElementById('log');
   let html = '';
+  if (S.screen === 'game') maybeAnimate();
   switch (S.screen) {
     case 'home': html = viewHome(); break;
     case 'solo': html = viewSoloPick(); break;
@@ -445,20 +549,21 @@ function render() {
   const log = document.getElementById('log'); if (log) log.scrollTop = log.scrollHeight;
   const nm = document.getElementById('nm'); if (nm) nm.addEventListener('input', () => { S.name = nm.value; store.set('zoo_name', nm.value); });
   const cd = document.getElementById('code'); if (cd) cd.addEventListener('input', () => { S.code = cd.value.toUpperCase(); });
-  void prevScroll;
 }
 
 // ---------- tocchi ----------
 app.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
-  if (act === 'close-bg' && ev.target !== el) return;
+  if ((act === 'close-bg' || act === 'noop') && ev.target !== el) return;
+  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules'].includes(act)) return;
   handle(act, el.dataset);
 });
 function setMode(m) { S.ui.mode = m; S.ui.sel = []; render(); }
 function handle(act, ds) {
   const me = myPlayer();
   switch (act) {
+    case 'noop': return undefined;
     case 'home': return backHome();
     case 'rules': S.ui.modal = 'rules'; return render();
     case 'go-solo': S.screen = 'solo'; S.err = ''; return render();
@@ -466,15 +571,26 @@ function handle(act, ds) {
     case 'go-join': S.screen = 'join'; S.err = ''; return render();
     case 'join': return joinWithCode(S.code);
     case 'pick': return pickHero(ds.id);
-    case 'start-solo': return startSolo();
-    case 'start-party': return startParty();
+    case 'start-solo': S.lastEv = 0; return startSolo();
+    case 'start-party': S.lastEv = 0; return startParty();
     case 'close': case 'close-bg': S.ui.modal = null; return render();
     case 'sheet': S.ui.modal = 'sheet'; return render();
     case 'bag': S.ui.modal = 'bag'; return render();
     case 'shop': S.ui.modal = 'shop'; return render();
     case 'choose': resetUi(); return send({ type: 'choose', mod: ds.id });
+    case 'slot': {
+      const i = Number(ds.i);
+      if (S.ui.pickDie == null) { S.ui.pickDie = i; return render(); }
+      if (S.ui.pickDie !== i) { const g = [...S.ui.asg]; [g[i], g[S.ui.pickDie]] = [g[S.ui.pickDie], g[i]]; S.ui.asg = g; }
+      S.ui.pickDie = null; return render();
+    }
+    case 'assign': S.ui.mode = 'move'; return send({ type: 'assign', asg: S.ui.asg });
+    case 'flip': { if (S.ui.pickDie == null) return toast('Prima tocca il dado da girare.'); const die = S.ui.asg[S.ui.pickDie]; S.ui.pickDie = null; return send({ type: 'flip', die }); }
+    case 'reroll': return send({ type: 'reroll' });
+    case 'reroll-occhio': return send({ type: 'reroll', via: 'occhio' });
+    case 'reward': return send({ type: 'answer', stat: ds.k });
+    case 'reward-heal': return send({ type: 'answer', heal: true });
     case 'm-move': return setMode('move');
-    case 'm-attack': return setMode('attack');
     case 'm-interact': return setMode('interact');
     case 'm-ability': return startAbility(me);
     case 'end': S.ui.info = null; S.ui.mode = 'move'; return send({ type: 'end' });
@@ -512,11 +628,11 @@ function onCell(me, c) {
   const enemy = room.enemies.find((e) => e.pos[0] === c[0] && e.pos[1] === c[1]);
   const hl = highlights(me, room);
   if (mode === 'move') {
-    if (hl[k]) { S.ui.info = null; return send({ type: 'move', to: c }); }
-    if (enemy) { S.ui.info = enemy.uid; return render(); }
+    if (enemy && hl[k] === 'hlr') return send({ type: 'attack', target: enemy.uid });
+    if (hl[k]) return send({ type: 'move', to: c });
+    if (enemy && E.inCombat(st, room)) toast('Fuori gittata, senza vista o Attacco insufficiente.');
     return;
   }
-  if (mode === 'attack') { if (enemy && hl[k]) { S.ui.info = enemy.uid; return send({ type: 'attack', target: enemy.uid }); } if (enemy) { S.ui.info = enemy.uid; return render(); } return; }
   if (mode === 'ab-target') { if (enemy && hl[k]) { S.ui.mode = 'move'; return send({ type: 'ability', target: enemy.uid }); } return; }
   if (mode === 'granata') { if (enemy && hl[k]) { S.ui.mode = 'move'; return send({ type: 'use', idx: S.ui.granata, target: enemy.uid }); } return; }
   if (mode === 'ab-cell') { if (hl[k]) { S.ui.mode = 'move'; return send({ type: 'ability', cell: c }); } return; }
