@@ -147,3 +147,24 @@ input.code { text-transform: uppercase; letter-spacing: .4em; text-align: center
 .fig.hurt { box-shadow: 0 0 0 4px #ff8b8f; animation: shake .35s; }
 .fig { transition: transform .2s; }
 @keyframes shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+
+/* legenda e guida */
+.chip.help { cursor: pointer; color: var(--cyan); min-width: 30px; justify-content: center; }
+.lg-group { font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; }
+.lg-row { display: flex; gap: 10px; align-items: center; padding: 6px 0; font-size: 14px; }
+.lg-row + .lg-row { border-top: 1px solid var(--line); }
+.lg-row .sub { font-size: 12.5px; line-height: 1.35; margin-top: 2px; }
+.lg-cell { width: 40px; height: 40px; flex: none; border-radius: 8px; background: #13203A; display: grid; place-items: center; }
+.lg-cell svg { width: 70%; height: 70%; }
+.lg-cell .fig { width: 34px; height: 34px; font-size: 12px; }
+.lg-cell .fig .lbl { font-size: 7px; }
+.lg-cell .fig .pv { font-size: 9px; }
+.roomlegend { margin-top: 10px; }
+.guide p { margin: 0 0 10px; line-height: 1.45; }
+.guide .ex { background: var(--panel); border-left: 3px solid var(--ambra); border-radius: 8px; padding: 10px 12px; }
+.dice-inline { display: inline-flex; gap: 3px; vertical-align: middle; }
+.dice-inline .die { width: 20px; height: 20px; }
+.tag-c { color: var(--cyan); font-weight: 700; } .tag-r { color: #ff8b8f; font-weight: 700; }
+.dots { display: flex; gap: 6px; justify-content: center; margin: 12px 0; }
+.dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.dots span.on { background: var(--cyan); }

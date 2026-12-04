@@ -97,7 +97,7 @@ async function joinWithCode(code) {
     S.net = await joinParty(code, {
       onMessage(msg) {
         if (msg.t === 'lobby') { S.lobby = msg.lobby; if (S.screen !== 'game') S.screen = 'lobby'; render(); }
-        else if (msg.t === 'state') { const first = !S.state; S.state = msg.state; if (first) S.lastEv = msg.state.evSeq; S.screen = 'game'; render(); }
+        else if (msg.t === 'state') { const first = !S.state; S.state = msg.state; if (first) { S.lastEv = msg.state.evSeq; firstGuide(); } S.screen = 'game'; render(); }
         else if (msg.t === 'err') toast(msg.msg);
       },
       onClose() { toast('Connessione con l\'host persa.'); },
@@ -119,13 +119,14 @@ function startSolo() {
   if (!S.pick) return toast('Scegli un eroe.');
   S.mode = 'sp'; S.myId = 'solo';
   S.state = E.newGame([{ id: 'solo', name: S.name.trim() || HEROES[S.pick].name, hero: S.pick }]);
-  S.screen = 'game'; resetUi(); render();
+  S.screen = 'game'; resetUi(); firstGuide(); render();
 }
 function startParty() {
   if (S.lobby.players.some((p) => !p.hero)) return toast('Tutti devono scegliere un eroe.');
   S.state = E.newGame(S.lobby.players.map((p) => ({ id: p.id, name: p.name, hero: p.hero })));
-  S.screen = 'game'; resetUi(); afterChange();
+  S.screen = 'game'; resetUi(); firstGuide(); afterChange();
 }
+function firstGuide() { if (!store.get('zoo_guide')) { store.set('zoo_guide', '1'); S.ui.modal = 'rules'; S.ui.rulePage = 0; } }
 function resetUi() { S.ui = { mode: 'move', sel: [], info: null, modal: null, asg: [0, 1, 2], asgKey: '', pickDie: null }; }
 function backHome() { if (S.net) { try { S.net.close(); } catch (e) { /* ignora */ } } S.net = null; S.mode = null; S.state = null; S.lobby = null; S.pick = null; S.screen = 'home'; resetUi(); render(); }
 
@@ -160,7 +161,7 @@ function viewHome() {
     <button class="btn" data-act="go-host">Crea partita multigiocatore</button>
     <button class="btn" data-act="go-join">Unisciti con un codice</button>
     ${S.err ? `<div class="center" style="color:var(--rosso)">${esc(S.err)}</div>` : ''}
-    <button class="btn small" data-act="rules">Come si gioca</button>
+    <div class="row"><button class="btn small" data-act="rules" style="flex:1">Come si gioca</button><button class="btn small" data-act="legend" style="flex:1">Legenda icone</button></div>
   </div>`;
 }
 function viewSoloPick() {
@@ -219,7 +220,7 @@ function viewGame() {
   else main = viewWait(me);
   return `<div class="topbar">
       <div data-act="sheet" style="cursor:pointer"><div class="title-sm">${E.heroName(me)}</div><div class="sub">${ponte}${st.phase === 'explore' ? ' · Modulo ' + Math.min(me.done + 1, 3) + '/3' : ''}</div></div>
-      <div class="hud">${chips(me)}</div>
+      <div class="hud">${chips(me)}<button class="chip help" data-act="legend" aria-label="Legenda">?</button></div>
     </div>
     ${main}
     ${viewParty()}
@@ -353,14 +354,15 @@ function viewRoom(me) {
   return `<div class="row" style="justify-content:space-between"><div class="kicker">${esc(room.name)}</div><div class="sub">${combat ? (st.phase === 'boss' ? 'Round ' + room.round : 'Turno ' + room.round) : 'Stanza libera'}</div></div>
     <div class="board-wrap"><div class="board">${cells}</div></div>
     ${panel}
-    ${combat ? enemyList(room) : ''}`;
+    ${combat ? enemyList(room) : ''}
+    ${roomLegend(room)}`;
 }
 function freePanel(me, room) {
   const ab = E.heroForm(me).ability;
   const onShop = room.objects[E.K(room.heroPos[me.id] || [9, 9])] === 'M';
   const btn = (act, label, cls = '') => `<button class="btn small ${cls}" data-act="${act}">${label}</button>`;
   return `<div class="hint">${S.ui.mode === 'interact' ? 'Tocca uno scrigno sigillato adiacente.' : 'Stanza libera: tocca una casella per muoverti e raccogliere gli oggetti.'}</div>
-    <div class="actions">${btn('bag', 'Zaino')}${['cura', 'rinascita'].includes(ab.id) ? btn('m-ability', esc(ab.name)) : btn('m-interact', 'Interagisci', S.ui.mode === 'interact' ? 'active' : '')}${onShop ? btn('shop', 'Mercante', 'warn') : ''}${btn('exit', 'Esci dalla stanza', 'primary')}</div>`;
+    <div class="actions">${btn('bag', 'Zaino')}${['cura', 'rinascita'].includes(ab.id) ? btn('m-ability', esc(ab.name)) : ''}${btn('m-interact', 'Interagisci', S.ui.mode === 'interact' ? 'active' : '')}${onShop ? btn('shop', 'Mercante', 'warn') : ''}${btn('exit', 'Esci dalla stanza', 'primary')}</div>`;
 }
 function energyPanel(me, room, t) {
   if (S.ui.asgKey !== String(t.rid)) { S.ui.asg = defaultAssign(t.dice); S.ui.asgKey = String(t.rid); S.ui.pickDie = null; }
@@ -484,7 +486,8 @@ function viewModal(me) {
     <div class="item"><div><div class="iname">Reperto</div><div class="itext">Vedi 2 Reperti e compra quello che vuoi</div></div><button class="btn small primary" data-act="buy" data-w="item">Guarda</button></div>
     <p class="sub">Per vendere un Reperto (1 PX) aprilo dallo Zaino.</p><button class="btn" data-act="close" style="width:100%">Chiudi</button>`);
   if (m === 'heal-target') return modal(`<div class="kicker">Chi vuoi curare?</div>${S.state.players.filter((p) => !p.ko).map((p) => `<div class="item"><div class="iname">${esc(p.name)} · ${E.heroName(p)}</div><button class="btn small primary" data-act="heal-to" data-id="${esc(p.id)}">♥ ${p.pv}</button></div>`).join('')}<button class="btn" data-act="close" style="width:100%;margin-top:12px">Annulla</button>`);
-  if (m === 'rules') return modal(RULES);
+  if (m === 'rules') return modal(viewRules());
+  if (m === 'legend') return modal(viewLegend());
   return '';
 }
 const modal = (inner, closable = true) => `<div class="modal-bg" data-act="${closable ? 'close-bg' : 'noop'}"><div class="modal">${inner}</div></div>`;
@@ -516,20 +519,105 @@ function viewSheet(me) {
     ${me.evo ? '' : `<p class="muted">Scintilla (${me.scint}/4): ${h.base.spark}</p>`}
     <button class="btn" data-act="close" style="width:100%">Chiudi</button>`;
 }
-const RULES = `<div class="kicker">Come si gioca</div>
-  <p>Attraversi i tre Ponti dell'Arca: in ogni Ponte visiti 3 stanze, scegliendo ogni volta tra 2 carte. Poi affronti il Boss nel Ponte di comando.</p>
-  <p><b>Il turno, in quattro fasi.</b></p>
-  <p><b>1. Energia.</b> Tiri 3 dadi e ne assegni uno a Velocità, uno ad Attacco e uno a Difesa. Il valore del dado si somma alla tua abilità per questo turno.</p>
-  <p><b>2. Eroe.</b> Spendi i punti come vuoi e in qualsiasi ordine. Muoverti costa 2 Velocità in orizzontale o verticale e 3 in diagonale. Per infliggere 1 danno a un nemico in gittata e in vista spendi punti Attacco pari alla sua Difesa: puoi colpire più volte finché hai punti. Una volta per turno puoi usare la tua abilità speciale (1 Ossigeno).</p>
-  <p><b>3. Movimento dei nemici.</b> Ogni nemico, dal più vicino, cerca la casella da cui colpirti restando il più lontano possibile, senza superare la sua Velocità.</p>
-  <p><b>4. Attacco dei nemici.</b> Si sommano gli Attacchi di tutti i nemici che ti hanno in gittata e in vista e si dividono per la tua Difesa, per difetto: quello è il danno che subisci.</p>
-  <p><b>Gittata:</b> si conta come il movimento. Gittata 2 = solo le caselle accanto in linea retta; 3 = anche in diagonale; 4 = due caselle in linea retta.</p>
-  <p><b>Dopo ogni scontro</b> scegli: +1 a un'abilità <i>oppure</i> cura completa.</p>
-  <p><b>Ossigeno:</b> ogni stanza costa 1 e ogni abilità speciale 1. Si ricarica all'Ascensore. A 0 perdi PV.</p>
-  <p><b>Scintille:</b> compi l'impresa del tuo eroe o arriva all'Ascensore: a 4 ti evolvi.</p>
-  <p><b>Soccorsi:</b> la squadra ne ha una scorta comune. Se un eroe va KO senza Soccorsi, la missione fallisce.</p>
-  <p><b>Multigiocatore:</b> ognuno esplora il suo percorso; vi ritrovate all'Ascensore e combattete insieme il Boss, giocando a turno prima del turno dei nemici. Il Boss attacca tutti gli eroi a portata.</p>
-  <button class="btn" data-act="close" style="width:100%">Chiudi</button>`;
+// ---------- legenda e guida ----------
+const MINI = {
+  hero: '<div class="fig hero me" style="background:#4FD1C5">U<span class="pv">6</span></div>',
+  enemy: '<div class="fig enemy" style="background:#E5484D"><span class="lbl">Segug</span><span class="pv">1</span></div>',
+  boss: '<div class="fig enemy boss" style="background:#C4501F"><span class="lbl">Boss</span></div>',
+  drone: '<div class="fig drone">D<span class="pv">1</span></div>',
+};
+const LEGEND = [
+  { g: 'Oggetti: entraci sopra', items: [
+    { k: 'C', name: 'Scrigno', how: 'Entraci sopra: peschi 1 Reperto (arma, corazza o consumabile).' },
+    { k: 'H', name: 'Kit medico', how: 'Entraci sopra: +2 PV e ricarichi i Reperti esauriti.' },
+    { k: 'O', name: 'Bombola', how: 'Entraci sopra: +2 Ossigeno.' },
+    { k: 'E', name: 'Gemma', how: 'Entraci sopra: +1 PX, la moneta del Mercante.' },
+    { k: 'P', name: 'Prigioniero', how: 'Entraci sopra: tiri un dado. 3–6 è un sopravvissuto (+1 PX e 1 Reperto); 1–2 è un nemico travestito.' },
+    { k: 'A', name: 'Altare', how: 'Entraci sopra: se vuoi dai 2 PV e ottieni 1 Scintilla.' },
+    { k: 'M', name: 'Mercante', how: 'Entraci sopra (senza nemici) e tocca «Mercante»: cure, Ossigeno e Reperti in cambio di PX.' },
+    { k: 'Z', name: 'Trappola', how: 'Meglio evitarla: se ci entri, con 1–2 sul dado perdi 1 PV.' },
+  ] },
+  { g: 'Oggetti: mettiti accanto e tocca Interagisci', items: [
+    { k: 'L', name: 'Scrigno sigillato', how: 'Accanto (anche in diagonale) → Interagisci → tocca lo scrigno. 4+ sul dado = 2 Reperti, altrimenti scatta un Allarme (puoi riprovare).' },
+    { k: 'T', name: 'Terminale', how: 'Accanto → Interagisci → tocca il terminale. Il nemico più forte salta il turno. Sul Ponte di comando: 2 danni al Boss.' },
+  ] },
+  { g: 'Caselle', items: [
+    { k: 'X', name: 'Ostacolo', how: 'Non si attraversa (solo chi vola o salta) e blocca la vista.' },
+    { k: 'tW', name: 'Muro', how: 'Come l\'ostacolo: non si passa e non si vede attraverso.' },
+    { k: 'tD', name: 'Terreno difficile', how: 'Entrarci costa 2 Velocità in più (non per chi vola).' },
+    { k: 'tV', name: 'Casella contaminata', how: 'Se inizi il turno qui subisci il Contagio: perdi una Scintilla.' },
+    { k: 'tentry', name: 'Ingresso', how: 'La fila in basso: entri nella stanza da qui.' },
+  ] },
+  { g: 'Figure', items: [
+    { k: 'mhero', name: 'Il tuo eroe', how: 'Il cerchio con il bordo azzurro. Il numero in basso sono i tuoi PV.' },
+    { k: 'menemy', name: 'Nemico', how: 'Cerchio colorato con il nome; il numero sono i suoi PV. La sua scheda è nella lista «Nemici» sotto la griglia.' },
+    { k: 'mboss', name: 'Boss', how: 'Il cerchio grande con il bordo arancione, solo nel Ponte di comando.' },
+    { k: 'mdrone', name: 'Drone di Gekk', how: 'Blocca i nemici e li colpisce quando Gekk usa l\'abilità.' },
+  ] },
+  { g: 'Caselle evidenziate', items: [
+    { k: 'hhl', name: 'Azzurro', how: 'Puoi muoverti qui: tocca la casella.' },
+    { k: 'hhlr', name: 'Rosso', how: 'Puoi colpire questo nemico: ogni tocco = 1 danno.' },
+    { k: 'hhla', name: 'Arancione', how: 'Bersaglio dell\'abilità o di Interagisci.' },
+  ] },
+];
+function legendIcon(k) {
+  if (k[0] === 'm') return `<div class="lg-cell">${MINI[k.slice(1)]}</div>`;
+  if (k[0] === 't') return `<div class="lg-cell cell ${k === 'tentry' ? 'entry' : k.slice(1)}"></div>`;
+  if (k[0] === 'h') return `<div class="lg-cell cell ${k.slice(1)}"></div>`;
+  return `<div class="lg-cell">${svg(k)}</div>`;
+}
+const legendRow = (it) => `<div class="lg-row">${legendIcon(it.k)}<div><b>${it.name}</b><div class="sub">${it.how}</div></div></div>`;
+const LEGEND_FLAT = LEGEND.flatMap((g) => g.items);
+const legendText = (k) => { const it = LEGEND_FLAT.find((x) => x.k === k || x.k === 't' + k); return it ? `${it.name}: ${it.how}` : ''; };
+function viewLegend() {
+  return `<div class="kicker">Legenda delle icone</div>
+    ${LEGEND.map((g) => `<div class="lg-group">${g.g}</div>${g.items.map(legendRow).join('')}`).join('')}
+    <div class="row" style="margin-top:14px"><button class="btn" data-act="rules" style="flex:1">Guida al gioco</button><button class="btn primary" data-act="close" style="flex:1">Chiudi</button></div>`;
+}
+// legenda breve delle sole cose presenti nella stanza
+function roomLegend(room) {
+  const keys = new Set();
+  for (const sym of Object.values(room.objects)) keys.add(sym);
+  for (const t of Object.values(room.terrain)) keys.add(t === 'X' ? 'X' : 't' + t);
+  const rows = LEGEND_FLAT.filter((it) => keys.has(it.k));
+  if (!rows.length) return '';
+  return `<div class="card roomlegend"><div class="kicker" style="margin-bottom:6px">In questa stanza</div>${rows.map(legendRow).join('')}<button class="btn small" data-act="legend" style="width:100%;margin-top:8px">Tutte le icone</button></div>`;
+}
+
+const dice = (...n) => `<span class="dice-inline">${n.map((x) => dieSvg(x)).join('')}</span>`;
+const GUIDE = [
+  { t: 'Lo scopo', b: `<p>Attraversi i <b>3 Ponti</b> dell'Arca. In ogni Ponte entri in <b>3 stanze</b>: ogni volta scegli tra 2 carte stanza. Poi sali sul Ponte di comando e sconfiggi il <b>Boss</b>.</p>
+    <p class="ex"><b>Esempio:</b> vedi «Armeria» (1 nemico, 2 scrigni) e «Serra aliena» (2 nemici, 1 kit medico). Sei ferito? Prendi la Serra per il kit. Vuoi equipaggiarti? L'Armeria.</p>
+    <p>Se vai KO e la squadra non ha più <b>Soccorsi</b>, la partita è persa.</p>` },
+  { t: '1 · Tira l\'Energia', b: `<p>All'inizio di ogni turno tiri <b>3 dadi</b> e li metti su <b>Velocità</b>, <b>Attacco</b> e <b>Difesa</b>. Il dado si somma al valore dell'eroe.</p>
+    <p class="ex"><b>Esempio:</b> tiri ${dice(5, 2, 4)}. Ursa ha Vel 1, Att 1, Dif 1.<br>Metti 5 in Attacco, 4 in Difesa, 2 in Velocità → <b>Vel 3 · Att 6 · Dif 5</b>.</p>
+    <p>Tocca due dadi per scambiarli, poi «Conferma».</p>` },
+  { t: '2 · Muoviti', b: `<p>Ogni passo costa Velocità: <b>2 dritto</b>, <b>3 in diagonale</b>. Le caselle <span class="tag-c">azzurre</span> sono quelle che raggiungi.</p>
+    <p class="ex"><b>Esempio:</b> con Velocità 5 fai 2 passi dritti (2+2) oppure 1 diagonale e 1 dritto (3+2). Con Velocità 3 solo 1 passo.</p>
+    <p>Gli oggetti si raccolgono entrandoci sopra: guarda la <b>Legenda</b>.</p>` },
+  { t: '3 · Colpisci', b: `<p>Ogni danno costa tanti punti Attacco quanta è la <b>Difesa del nemico</b>. Tocca un nemico <span class="tag-r">rosso</span>: ogni tocco = 1 danno.</p>
+    <p class="ex"><b>Esempio:</b> hai Attacco 6. Il Segugio ha Dif 2 e 1 PV: un tocco lo abbatte (−2). Ti restano 4 punti: due colpi all'Esploratore (Dif 2, 2 PV) e cade anche lui.</p>
+    <p><b>Gittata:</b> si conta come il movimento. 2 = accanto dritto, 3 = accanto anche in diagonale, 4 = due caselle dritte. Ostacoli e figure bloccano la vista.</p>` },
+  { t: '4 · Tocca ai nemici', b: `<p>Premi <b>Fine turno</b>: i nemici si muovono uno alla volta e poi attaccano tutti insieme. Si sommano i loro Attacchi e si dividono per la tua Difesa, per difetto.</p>
+    <p class="ex"><b>Esempio:</b> Segugio (Att 3) + Esploratore (Att 4) = 7.<br>Con Difesa 5 → 7 ÷ 5 = <b>1 danno</b>. Con Difesa 2 → 7 ÷ 2 = <b>3 danni</b>!</p>
+    <p><b>Consiglio:</b> se non riesci a finire i nemici in questo turno, metti un dado alto in Difesa.</p>` },
+  { t: 'Abilità e risorse', b: `<p><b>Abilità speciale:</b> una volta per turno, costa 1 Ossigeno, non costa punti. La trovi toccando il nome dell'eroe in alto.</p>
+    <p><b>Ossigeno (O₂):</b> 6 per Ponte, ogni stanza costa 1. A 0 perdi PV invece di Ossigeno.</p>
+    <p><b>Scintille ✦:</b> le ottieni con l'impresa del tuo eroe e a ogni Ascensore. A 4 ti <b>evolvi</b>: più forte e PV pieni.</p>
+    <p class="ex"><b>Esempio:</b> Kiro usa «Mira»: 1 danno gratis a un nemico lontano, poi spende l'Attacco su un altro.</p>` },
+  { t: 'Dopo lo scontro', b: `<p>Stanza ripulita: scegli <b>+1 a un'abilità</b> (per sempre) <b>oppure</b> la <b>cura completa</b>. A volte trovi anche un Reperto.</p>
+    <p class="ex"><b>Esempio:</b> hai 6 PV su 6? Prendi +1 Attacco. Ne hai 2? Meglio curarti.</p>
+    <p>All'Ascensore, a fine Ponte, PV e Ossigeno tornano pieni.</p>
+    <p><b>In squadra:</b> ognuno fa il suo percorso, vi ritrovate all'Ascensore e contro il Boss giocate a turno. I Soccorsi sono in comune.</p>` },
+];
+function viewRules() {
+  const n = Math.max(0, Math.min(GUIDE.length - 1, S.ui.rulePage || 0)); const g = GUIDE[n];
+  return `<div class="row" style="justify-content:space-between"><div class="kicker">Guida · ${n + 1}/${GUIDE.length}</div><button class="btn small" data-act="legend">Legenda icone</button></div>
+    <h2 style="margin:10px 0 6px">${g.t}</h2>
+    <div class="guide">${g.b}</div>
+    <div class="dots">${GUIDE.map((_, i) => `<span class="${i === n ? 'on' : ''}"></span>`).join('')}</div>
+    <div class="row"><button class="btn" data-act="rule-prev" style="flex:1" ${n === 0 ? 'disabled' : ''}>‹ Indietro</button>${n < GUIDE.length - 1 ? '<button class="btn primary" data-act="rule-next" style="flex:1">Avanti ›</button>' : '<button class="btn primary" data-act="close" style="flex:1">Ho capito!</button>'}</div>`;
+}
 
 // ---------- render ----------
 function render() {
@@ -544,7 +632,8 @@ function render() {
     case 'game': html = viewGame(); break;
     default: html = viewHome();
   }
-  if (S.screen !== 'game' && S.ui.modal === 'rules') html += modal(RULES);
+  if (S.screen !== 'game' && S.ui.modal === 'rules') html += modal(viewRules());
+  if (S.screen !== 'game' && S.ui.modal === 'legend') html += modal(viewLegend());
   app.innerHTML = html;
   const log = document.getElementById('log'); if (log) log.scrollTop = log.scrollHeight;
   const nm = document.getElementById('nm'); if (nm) nm.addEventListener('input', () => { S.name = nm.value; store.set('zoo_name', nm.value); });
@@ -556,7 +645,7 @@ app.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
   if ((act === 'close-bg' || act === 'noop') && ev.target !== el) return;
-  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules'].includes(act)) return;
+  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules', 'legend', 'rule-next', 'rule-prev'].includes(act)) return;
   handle(act, el.dataset);
 });
 function setMode(m) { S.ui.mode = m; S.ui.sel = []; render(); }
@@ -565,7 +654,10 @@ function handle(act, ds) {
   switch (act) {
     case 'noop': return undefined;
     case 'home': return backHome();
-    case 'rules': S.ui.modal = 'rules'; return render();
+    case 'rules': S.ui.modal = 'rules'; S.ui.rulePage = 0; return render();
+    case 'legend': S.ui.modal = 'legend'; return render();
+    case 'rule-next': S.ui.rulePage = (S.ui.rulePage || 0) + 1; return render();
+    case 'rule-prev': S.ui.rulePage = Math.max(0, (S.ui.rulePage || 0) - 1); return render();
     case 'go-solo': S.screen = 'solo'; S.err = ''; return render();
     case 'go-host': return createParty();
     case 'go-join': S.screen = 'join'; S.err = ''; return render();
@@ -630,7 +722,9 @@ function onCell(me, c) {
   if (mode === 'move') {
     if (enemy && hl[k] === 'hlr') return send({ type: 'attack', target: enemy.uid });
     if (hl[k]) return send({ type: 'move', to: c });
-    if (enemy && E.inCombat(st, room)) toast('Fuori gittata, senza vista o Attacco insufficiente.');
+    if (enemy && E.inCombat(st, room)) return toast('Fuori gittata, senza vista o Attacco insufficiente.');
+    const info = legendText(room.objects[k] || room.terrain[k] || '');
+    if (info) toast(info);
     return;
   }
   if (mode === 'ab-target') { if (enemy && hl[k]) { S.ui.mode = 'move'; return send({ type: 'ability', target: enemy.uid }); } return; }
