@@ -1,0 +1,8 @@
+{
+  "appId": "com.fedebat99.zoonauti",
+  "appName": "Zoonauti",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#0E1626"
+  }
+}
