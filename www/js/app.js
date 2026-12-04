@@ -2,6 +2,7 @@
 import * as E from './engine.js';
 import { HEROES, ENEMIES, BOSSES, MODULES, ITEMS, STAT_MAX } from './data.js';
 import { hostParty, joinParty } from './net.js';
+import { ENEMY_ART, BOSS_ART, DRONE_ART, OBJ_ART, artSvg } from './art.js';
 
 const app = document.getElementById('app');
 const store = {
@@ -38,7 +39,8 @@ const ICON = {
   T: '<rect x="3" y="5" width="18" height="13" rx="2" fill="#123A33" stroke="#5FD0A8" stroke-width="1.5"/><text x="12" y="15.5" font-size="9" font-weight="800" text-anchor="middle" fill="#5FD0A8">T</text>',
   X: '<rect x="3" y="3" width="18" height="18" rx="2" fill="#33435F" stroke="#6E93D6" stroke-width="1.2"/><path d="M3 3l18 18M21 3L3 21" stroke="#6E93D6" stroke-width="1"/>',
 };
-const svg = (sym, cls = 'obj') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[sym] || ''}</svg>`;
+const svg = (sym, cls = 'obj') => (OBJ_ART[sym] ? artSvg(OBJ_ART[sym], cls) : `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[sym] || ''}</svg>`);
+const enemyArt = (e) => (e.boss ? BOSS_ART[e.bossId] : ENEMY_ART[e.type]);
 // ---------- arte (atlante: ritratti, volti, texture delle caselle) ----------
 const ART = { url: 'zoonauti-arte.webp', W: 2400, H: 508 };
 const ART_IDX = { ursa: 0, rakka: 1, vex: 2, kiro: 3, strix: 4, pell: 5, gekk: 6, brann: 7 };
@@ -341,10 +343,12 @@ function figureHtml(room, c) {
   const e = room.enemies.find((x) => { const q = enemyPos(x); return q[0] === c[0] && q[1] === c[1] && !enemyHidden(x); });
   if (e) {
     const name = e.boss ? BOSSES[e.bossId].name : ENEMIES[e.type].name;
+    const art = enemyArt(e);
+    if (art) return `<div class="fig enemy art ${e.boss ? 'boss' : ''} ${flash['e' + e.uid] ? 'atk' : ''}" style="--ec:${ENEMY_COLOR[e.color]}" title="${esc(name)}">${artSvg(art, 'tok')}<span class="pv">${e.pv}</span></div>`;
     return `<div class="fig enemy ${e.boss ? 'boss' : ''} ${flash['e' + e.uid] ? 'atk' : ''}" style="background:${ENEMY_COLOR[e.color]}"><span class="lbl">${esc(name.split(' ')[0].slice(0, 5))}</span><span class="pv">${e.pv}</span></div>`;
   }
   const d = room.drones.find((x) => x.pos[0] === c[0] && x.pos[1] === c[1]);
-  if (d) return `<div class="fig drone">D<span class="pv">${d.hp}</span></div>`;
+  if (d) return `<div class="fig drone art">${artSvg(DRONE_ART, 'tok')}<span class="pv">${d.hp}</span></div>`;
   return '';
 }
 function highlights(me, room) {
@@ -471,7 +475,8 @@ function enemyList(room) {
   const rows = room.enemies.filter((e) => !enemyHidden(e)).map((e) => {
     const es = E.enemyStats(st, room, e); const d = e.boss ? BOSSES[e.bossId] : ENEMIES[e.type];
     const extra = e.boss ? `Fase ${room.phase2 ? '2' : '1'}: ${room.phase2 ? d.f2 : d.f1}` : d.text;
-    return `<div class="erow"><span class="edot" style="background:${ENEMY_COLOR[e.color]}"></span><div><b>${esc(d.name)}</b> · ♥ ${e.pv}/${e.pvMax}<br><span class="muted">Vel ${es.vel} · Att ${es.att} · Dif ${es.dif} · Gitt ${es.gitt}${e.skip ? ' · salta il turno' : ''}</span><br><span class="sub">${esc(extra)}</span></div></div>`;
+    const art = enemyArt(e);
+    return `<div class="erow">${art ? `<span class="eart" style="--ec:${ENEMY_COLOR[e.color]}">${artSvg(art)}</span>` : `<span class="edot" style="background:${ENEMY_COLOR[e.color]}"></span>`}<div><b>${esc(d.name)}</b> · ♥ ${e.pv}/${e.pvMax}<br><span class="muted">Vel ${es.vel} · Att ${es.att} · Dif ${es.dif} · Gitt ${es.gitt}${e.skip ? ' · salta il turno' : ''}</span><br><span class="sub">${esc(extra)}</span></div></div>`;
   }).join('');
   return `<div class="card enemyinfo" style="margin-top:10px"><div class="kicker" style="margin-bottom:6px">Nemici</div>${rows || '<span class="muted">Nessuno</span>'}</div>`;
 }
@@ -573,9 +578,9 @@ function viewSheet(me) {
 // ---------- legenda e guida ----------
 const MINI = {
   hero: '<div class="fig hero me" style="background:#4FD1C5">U<span class="pv">6</span></div>',
-  enemy: '<div class="fig enemy" style="background:#E5484D"><span class="lbl">Segug</span><span class="pv">1</span></div>',
-  boss: '<div class="fig enemy boss" style="background:#C4501F"><span class="lbl">Boss</span></div>',
-  drone: '<div class="fig drone">D<span class="pv">1</span></div>',
+  enemy: `<div class="fig enemy art" style="--ec:#E5484D">${artSvg(ENEMY_ART.segugio, 'tok')}<span class="pv">1</span></div>`,
+  boss: `<div class="fig enemy art boss" style="--ec:#C4501F">${artSvg(BOSS_ART.vharok, 'tok')}</div>`,
+  drone: `<div class="fig drone art">${artSvg(DRONE_ART, 'tok')}<span class="pv">1</span></div>`,
 };
 const LEGEND = [
   { g: 'Oggetti: entraci sopra', items: [
