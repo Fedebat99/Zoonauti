@@ -205,7 +205,7 @@ h2, .title-sm, .hname { text-shadow: 2px 2px 0 var(--ink-line); }
 /* home con la mappa della stazione */
 .home { position: relative; }
 .home-art { position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: 0; transition: opacity .6s;
-  background: linear-gradient(180deg, rgba(11,15,30,.55), rgba(11,15,30,.92) 65%), url(../zoonauti-sfondo.webp) center top / cover no-repeat; }
+  background: linear-gradient(180deg, rgba(11,15,30,.55), rgba(11,15,30,.92) 65%), var(--sfondo, url(../zoonauti-sfondo.webp)) center top / cover no-repeat; }
 body.art .home-art { opacity: 1; }
 .logo { font-size: 54px; font-weight: 900; letter-spacing: .08em; color: #7FF0E4;
   text-shadow: 3px 3px 0 var(--ink-line), -2px -2px 0 var(--ink-line), 2px -2px 0 var(--ink-line), -2px 2px 0 var(--ink-line), 0 0 24px rgba(79,209,197,.65); }
