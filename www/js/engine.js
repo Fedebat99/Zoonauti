@@ -1,5 +1,8 @@
-// Zoonauti – motore di gioco (eseguito dall'host; lo stato è JSON serializzabile)
-import { HEROES, ENEMIES, MINOR_DECK, ELITE_DECK, BOSSES, MODULES, BOSS_ROOM, ITEMS, ITEM_DECK, ALARMS, OXYGEN_PER_DECK } from './data.js';
+// Zoonauti – motore di gioco alla One Card Dungeon (eseguito dall'host; lo stato è JSON serializzabile)
+// Turno: 1) Energia: tiri 3 dadi e li assegni a Velocità, Attacco e Difesa.
+//        2) Eroe: spendi Velocità per muovere (2 ortogonale, 3 diagonale) e Attacco per ferire (Dif del nemico = 1 danno).
+//        3) Movimento dei nemici.  4) Attacco dei nemici: somma degli Att ÷ la tua Difesa, per difetto.
+import { HEROES, ENEMIES, MINOR_DECK, ELITE_DECK, BOSSES, MODULES, BOSS_ROOM, ITEMS, ITEM_DECK, ALARMS, OXYGEN_PER_DECK, STAT_MAX } from './data.js';
 
 // ---------- utilità ----------
 export const d6 = () => 1 + Math.floor(Math.random() * 6);
@@ -7,11 +10,13 @@ const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 export const K = (p) => p[0] + ',' + p[1];
 export const dist = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
+// distanza "di gittata": 2 per passo ortogonale, 3 per passo diagonale
+export const rng = (a, b) => { const dx = Math.abs(a[0] - b[0]), dy = Math.abs(a[1] - b[1]); const d = Math.min(dx, dy); return 3 * d + 2 * (Math.max(dx, dy) - d); };
 const eq = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
 const inGrid = (p) => p[0] >= 0 && p[0] < 5 && p[1] >= 0 && p[1] < 5;
 const NEI = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
 const neighbors = (p) => NEI.map((d) => [p[0] + d[0], p[1] + d[1]]).filter(inGrid);
-const COLOR_ORDER = ['B', 'R', 'N', 'G', 'O1', 'O2'];
+const stepCost = (a, b) => (a[0] !== b[0] && a[1] !== b[1] ? 3 : 2);
 let uidSeq = 1;
 
 function log(s, text, pid = null) {
@@ -24,23 +29,24 @@ export const heroName = (p) => (p.evo ? HEROES[p.hero].evo.name : HEROES[p.hero]
 export const pvMax = (p) => heroForm(p).pv;
 const findPlayer = (s, pid) => s.players.find((x) => x.id === pid);
 export const roomOf = (s, p) => (s.phase === 'boss' ? s.bossRoom : p.room);
+export const inCombat = (s, room) => !!room && (s.phase === 'boss' || room.inCombat);
 
 // ---------- creazione partita ----------
 export function newGame(list) {
   const s = {
-    phase: 'explore', ponte: 1, seq: 0, log: [], players: [],
+    phase: 'explore', ponte: 1, seq: 0, evSeq: 0, log: [], players: [],
     decks: {
       modules: shuffle(MODULES.map((m) => m.id)), minor: shuffle([...MINOR_DECK]), elite: shuffle([...ELITE_DECK]),
       items: shuffle([...ITEM_DECK]), alarms: shuffle(ALARMS.map((a) => a.id)),
       minorD: [], eliteD: [], itemsD: [], alarmsD: [],
     },
-    bossId: pick(Object.keys(BOSSES)), bossRoom: null, solo: list.length === 1, soccorsi: [1, 3, 5, 8][list.length - 1],
+    bossId: pick(Object.keys(BOSSES)), bossRoom: null, solo: list.length === 1, soccorsi: [1, 2, 3, 4][list.length - 1],
   };
   for (const e of list) {
     const f = HEROES[e.hero].base;
-    s.players.push({ id: e.id, name: e.name, hero: e.hero, evo: false, pv: f.pv, px: 0, lvl2: false, oss: OXYGEN_PER_DECK,
-      scint: 1, items: [], soccorsoUsed: false, stage: 'choose', choices: [], room: null, done: 0, ambush: 0, peek: 0,
-      pending: null, sparkMod: false, pxMod: 0, ko: false });
+    s.players.push({ id: e.id, name: e.name, hero: e.hero, evo: false, pv: f.pv, px: 0, oss: OXYGEN_PER_DECK,
+      up: { vel: 0, att: 0, dif: 0, gitt: 0 }, scint: 1, items: [], stage: 'choose', choices: [], room: null, done: 0,
+      ambush: 0, pending: null, sparkMod: false, pxMod: 0, ko: false, weaponOff: false });
   }
   log(s, 'Gli Zoonauti salgono a bordo dell\'Arca. Ponte I.');
   for (const p of s.players) { drawItem(s, p, true); startChoice(s, p); }
@@ -53,34 +59,33 @@ function drawFrom(s, deck, disc) {
   return s.decks[deck].shift();
 }
 
-// ---------- statistiche eroe ----------
+// ---------- statistiche eroe (senza i dadi Energia) ----------
 export function heroStats(s, p, room) {
-  const f = heroForm(p);
-  const st = { att: f.att + (p.lvl2 ? 1 : 0), dan: f.dan, dif: f.dif, mov: f.mov, gitt: f.gitt, flying: !!f.flying, jumper: !!f.jumper };
+  const f = heroForm(p); const u = p.up;
+  const st = { vel: f.vel + u.vel, att: f.att + u.att, dif: f.dif + u.dif, gitt: f.gitt + u.gitt, flying: !!f.flying, jumper: !!f.jumper };
   for (const it of p.items) {
     if (!it.eq) continue;
-    if (it.id === 'lama' && !p.weaponOff) st.dan += 1;
-    if (it.id === 'blaster' && !p.weaponOff) st.gitt = Math.max(st.gitt, 3);
+    if (it.id === 'lama' && !p.weaponOff) st.att += 1;
+    if (it.id === 'blaster' && !p.weaponOff) st.gitt += 2;
     if (it.id === 'eso') st.dif += 1;
-    if (it.id === 'jetpack') { st.mov += 1; st.flying = true; }
+    if (it.id === 'jetpack') { st.vel += 1; st.flying = true; }
   }
   if (room) {
-    if (room.flags.siero && room.flags.siero[p.id]) st.att += 2;
-    const pos = room.heroPos[p.id];
-    if (pos && room.enemies.some((e) => e.type === 'teriomorfo' && dist(e.pos, pos) <= 1)) st.att -= 1;
-    if (room.flags.blackout) st.gitt = Math.min(st.gitt, 2);
+    if (room.flags.blackout) st.gitt = Math.min(st.gitt, 3);
     if (room.rangeBonus) st.gitt += 1;
     if (s.phase === 'boss' && s.bossId === 'zoonauta' && room.phase2 && !p.evo) st.dif -= 1;
   }
+  st.dif = Math.max(1, st.dif);
   return st;
 }
 const hasEq = (p, id) => p.items.some((it) => it.eq && it.id === id && !it.ex);
+export const turnOf = (room, pid) => room && room.hs && room.hs[pid];
 
 // ---------- stanza ----------
 function buildRoom(mod) {
   const room = { mod: mod.id, name: mod.name, terrain: {}, objects: {}, artigli: {}, enemies: [], drones: [], heroPos: {},
-    round: 1, actions: 2, abilityUsed: {}, flags: {}, perCombat: {}, tookDamage: {}, lootBonus: !!mod.lootBonus,
-    crystalDif: !!mod.crystalDif, rangeBonus: !!mod.rangeBonus, usedTerminals: {} };
+    round: 1, flags: {}, perCombat: {}, tookDamage: {}, lootBonus: !!mod.lootBonus, hs: {}, events: [], evId: 0,
+    crystalDif: !!mod.crystalDif, rangeBonus: !!mod.rangeBonus, usedTerminals: {}, inCombat: false };
   for (const [sym, cells] of Object.entries(mod.grid)) {
     for (const c of cells) {
       if ('XDVW'.includes(sym)) room.terrain[K(c)] = sym;
@@ -108,21 +113,25 @@ function nearestFree(room, c) {
   return best;
 }
 
+// linea di vista: una linea da un angolo qualsiasi della casella a un angolo qualsiasi del bersaglio
+// che non attraversi ostacoli o altre figure
 export function los(room, a, b, ignoreFigures = false) {
   if (dist(a, b) <= 1) return true;
-  const steps = 40;
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    const x = a[0] + 0.5 + (b[0] - a[0]) * t, y = a[1] + 0.5 + (b[1] - a[1]) * t;
-    const c = [Math.floor(x), Math.floor(y)];
-    if (eq(c, a) || eq(c, b)) continue;
-    if (blockedTerrain(room, c)) return false;
-    if (!ignoreFigures && figureAt(room, c)) return false;
+  const corners = [[0.02, 0.02], [0.98, 0.02], [0.02, 0.98], [0.98, 0.98], [0.5, 0.5]];
+  const blocked = (c) => !eq(c, a) && !eq(c, b) && (blockedTerrain(room, c) || (!ignoreFigures && figureAt(room, c)));
+  for (const ca of corners) for (const cb of corners) {
+    const x0 = a[0] + ca[0], y0 = a[1] + ca[1], x1 = b[0] + cb[0], y1 = b[1] + cb[1];
+    let ok = true;
+    for (let i = 1; i < 60 && ok; i++) {
+      const t = i / 60; const c = [Math.floor(x0 + (x1 - x0) * t), Math.floor(y0 + (y1 - y0) * t)];
+      if (inGrid(c) && blocked(c)) ok = false;
+    }
+    if (ok) return true;
   }
-  return true;
+  return false;
 }
 
-// raggiungibilità per un eroe: mappa K -> costo
+// raggiungibilità di un eroe: mappa K -> costo in Velocità
 export function reachable(s, p, room, budget) {
   const st = heroStats(s, p, room);
   const start = room.heroPos[p.id];
@@ -133,13 +142,13 @@ export function reachable(s, p, room, budget) {
   while (queue.length) {
     queue.sort((x, y) => x[1] - y[1]);
     const [c, cost] = queue.shift();
+    if (cost > (best[K(c)] ?? 99)) continue;
     for (const n of neighbors(c)) {
       const terr = room.terrain[K(n)];
       if ((terr === 'X' || terr === 'W') && !pass) continue;
       const fig = figureAt(room, n);
       if (fig && fig.kind === 'enemy' && !pass) continue;
-      const step = terr === 'D' && !st.flying && !rakka ? 2 : 1;
-      const nc = cost + step;
+      const nc = cost + stepCost(c, n) + (terr === 'D' && !st.flying && !rakka ? 2 : 0);
       if (budget != null && nc > budget) continue;
       if (best[K(n)] == null || nc < best[K(n)]) { best[K(n)] = nc; queue.push([n, nc]); }
     }
@@ -153,16 +162,26 @@ export function reachable(s, p, room, budget) {
 }
 
 // ---------- nemici ----------
-function enemyDif(s, room, e) {
-  if (e.boss) {
-    const b = BOSSES[e.bossId];
-    return b.dif + (e.bossId === 'regina' && room.phase2 ? 1 : 0);
+const edef = (e) => (e.boss ? BOSSES[e.bossId] : ENEMIES[e.type]);
+export function enemyStats(s, room, e) {
+  const d = edef(e);
+  const st = { vel: d.vel, att: d.att, dif: d.dif, gitt: d.gitt };
+  const bonus = e.boss ? 0 : 2 * (s.ponte - 1); // più forti a ogni Ponte
+  st.att += bonus;
+  if (!e.boss && s.ponte >= 3) st.dif += 1;
+  if (!e.boss) {
+    if (d.tamer && room.enemies.some((x) => x.type === 'segugio' && x.tamedBy === e.uid)) st.dif += 1;
+    if (room.crystalDif && d.fam === 'Cristallidi') st.dif += 1;
+    if (e.type === 'prisma' && room.enemies.some((x) => x !== e && !x.boss && ENEMIES[x.type].fam === 'Cristallidi' && dist(x.pos, e.pos) <= 1)) st.att += 1;
+  } else if (room.phase2) {
+    if (e.bossId === 'regina') st.dif += 1;
+    if (e.bossId === 'vharok') st.att += 1;
+    if (e.bossId === 'zoonauta') st.gitt = 6;
   }
-  const d = ENEMIES[e.type];
-  let dif = d.dif;
-  if (d.tamer && room.enemies.some((x) => x.type === 'segugio' && x.tamedBy === e.uid)) dif += 1;
-  if (room.crystalDif && d.fam === 'Cristallidi') dif += 1;
-  return dif;
+  if (room.flags.richiamo && d.fam === 'Venatori') st.att += 1;
+  if (room.flags.blackout) st.gitt = Math.min(st.gitt, 3);
+  if (room.rangeBonus) st.gitt += 1;
+  return st;
 }
 function freeColor(room, boss = false) {
   const used = room.enemies.map((e) => e.color);
@@ -175,7 +194,8 @@ function spawnEnemy(s, room, type, near, boss = false) {
   const pos = nearestFree(room, near || room.artigli[color] || [2, 0]);
   if (!pos) return null;
   const d = ENEMIES[type];
-  const e = { uid: uidSeq++, type, color, pos, pv: d.pv, pvMax: d.pv, skip: false };
+  const pv = d.pv + (s.ponte >= 3 && d.tier === 'minore' ? 1 : 0);
+  const e = { uid: uidSeq++, type, color, pos, pv, pvMax: pv, skip: false };
   room.enemies.push(e);
   if (d.tamer) {
     const pup = spawnEnemy(s, room, 'segugio', pos, boss);
@@ -197,7 +217,7 @@ function spawnFromDeck(s, room, tier, near) {
 }
 const tierFor = (s, color) => (s.ponte === 1 ? 'minor' : s.ponte === 2 ? (color === 'R' ? 'elite' : 'minor') : (color === 'G' ? 'minor' : 'elite'));
 
-// ---------- oggetti e Reperti ----------
+// ---------- Reperti ----------
 function drawItem(s, p, silent = false, depth = 0) {
   if (depth > 3) return;
   const id = drawFrom(s, 'items', 'itemsD');
@@ -209,7 +229,7 @@ function drawItem(s, p, silent = false, depth = 0) {
     const room = roomOf(s, p);
     if (room && s.phase !== 'boss') {
       const e = spawnEnemy(s, room, 'trappolatore', [2, 0]);
-      if (e) { room.inCombat = true; log(s, 'Compare un Trappolatore!', p.id); }
+      if (e) { log(s, 'Compare un Trappolatore!', p.id); beginCombat(s, p, room); }
     }
     return drawItem(s, p, silent, depth + 1);
   }
@@ -235,8 +255,7 @@ function removeItem(s, p, entry) { p.items.splice(p.items.indexOf(entry), 1); s.
 // ---------- risorse eroe ----------
 function heal(p, n) { p.pv = Math.min(pvMax(p), p.pv + n); }
 function gainPx(s, p, n) {
-  p.px = Math.min(6, p.px + n); p.pxMod += n;
-  if (!p.lvl2 && p.px >= 5) { p.lvl2 = true; log(s, `${p.name} sale al Livello 2: +1 Att!`, p.id); }
+  p.px = Math.min(9, p.px + n); p.pxMod += n;
   if (p.hero === 'brann' && p.pxMod >= 3) spark(s, p, 'Contrabbando riuscito');
 }
 function spendOss(s, p, n = 1) {
@@ -270,50 +289,25 @@ function damageHero(s, p, n, room) {
   const cr = p.items.find((x) => x.id === 'cristallo' && x.eq);
   if (cr) { removeItem(s, p, cr); p.pv = 1; log(s, `Il Cristallo dei Precursori salva ${p.name}!`, p.id); return; }
   if (s.soccorsi > 0) {
-    s.soccorsi--; p.pv = 2;
-    log(s, `SOCCORSO! ${p.name} si rialza con 2 PV. Soccorsi rimasti: ${s.soccorsi}.`, p.id);
+    s.soccorsi--; p.pv = Math.min(3, pvMax(p));
+    log(s, `SOCCORSO! ${p.name} si rialza con ${p.pv} PV. Soccorsi rimasti: ${s.soccorsi}.`, p.id);
     return;
   }
   p.pv = 0; p.ko = true; s.phase = 'lost';
   log(s, `${p.name} è KO e non ci sono più Soccorsi. La missione è fallita.`, p.id);
 }
 
-// ---------- tiri ----------
-function roll(fixedSix) { return [fixedSix ? 6 : d6(), d6()]; }
-const isHit = (dice, total, dif) => (dice[0] === 6 && dice[1] === 6) || (!(dice[0] === 1 && dice[1] === 1) && total >= dif);
-
-function heroAttack(s, room, p, e, o = {}) {
-  const st = heroStats(s, p, room);
-  const att = (o.attOverride != null ? o.attOverride : st.att) + (o.bonus || 0);
-  const dif = enemyDif(s, room, e);
-  let dice = roll(o.fixedSix);
-  let total = dice[0] + dice[1] + att;
-  let hit = isHit(dice, total, dif);
-  let note = '';
-  if (!hit && p.hero === 'vex' && !room.flags['scaltra' + p.id]) {
-    for (const i of [0, 1]) {
-      const nd = [...dice]; nd[i] = 7 - nd[i];
-      if (isHit(nd, nd[0] + nd[1] + att, dif)) { dice = nd; total = nd[0] + nd[1] + att; hit = true; room.flags['scaltra' + p.id] = true; note = ' (Scaltra)'; break; }
-    }
-  }
-  const dbl = dice[0] === dice[1];
-  const name = e.boss ? BOSSES[e.bossId].name : ENEMIES[e.type].name;
-  if (!hit) {
-    log(s, `${p.name} → ${name}: ${dice[0]}+${dice[1]}+${att}=${total} contro Dif ${dif}: mancato${note}.`, p.id);
-    if (!e.boss && ENEMIES[e.type].mirror) { log(s, 'Riflesso: 1 danno.', p.id); damageHero(s, p, 1, room); }
-    return { hit: false, killed: false };
-  }
-  let dmg = (o.danOverride != null ? o.danOverride : st.dan) + (o.danBonus || 0);
-  if (dbl) dmg += hasEq(p, 'artigli') && !p.weaponOff && !o.noWeapon ? 2 : 1;
-  log(s, `${p.name} → ${name}: ${dice[0]}+${dice[1]}+${att}=${total} contro Dif ${dif}: colpito${dbl ? ' (doppio)' : ''}${note}, ${dmg} danni.`, p.id);
-  const killed = damageEnemy(s, room, e, dmg, p, o.source);
-  return { hit: true, killed };
-}
-
 function damageEnemy(s, room, e, dmg, p, source) {
+  if (!room.enemies.includes(e) || dmg <= 0) return false;
   e.pv -= dmg;
-  if (e.boss) { checkBossPhase(s, room); if (e.pv <= 0) { s.phase = 'won'; log(s, `${BOSSES[e.bossId].name} è sconfitto! L'Arca è vostra!`); } return e.pv <= 0; }
-  if (e.pv > 0) return false;
+  const name = edef(e).name;
+  if (e.boss) {
+    log(s, `${name} subisce ${dmg} ${dmg > 1 ? 'danni' : 'danno'} (${Math.max(0, e.pv)} PV).`, p && p.id);
+    checkBossPhase(s, room);
+    if (e.pv <= 0) { s.phase = 'won'; log(s, `${name} è sconfitto! L'Arca è vostra!`); }
+    return e.pv <= 0;
+  }
+  if (e.pv > 0) { log(s, `${name} subisce ${dmg} ${dmg > 1 ? 'danni' : 'danno'} (${e.pv} PV).`, p && p.id); return false; }
   room.enemies.splice(room.enemies.indexOf(e), 1);
   const d = ENEMIES[e.type];
   s.decks[d.tier === 'elite' ? 'eliteD' : 'minorD'].push(e.type);
@@ -325,124 +319,187 @@ function damageEnemy(s, room, e, dmg, p, source) {
   }
   return true;
 }
-
-// ---------- attacchi dei nemici ----------
-function enemyAttack(s, room, e, target) {
-  const B = e.boss ? BOSSES[e.bossId] : null;
-  const d = e.boss ? B : ENEMIES[e.type];
-  let att = d.att;
-  if (!e.boss && e.type === 'prisma' && room.enemies.some((x) => x !== e && !x.boss && ENEMIES[x.type].fam === 'Cristallidi' && dist(x.pos, e.pos) <= 1)) att += 1;
-  if (room.flags.richiamo && d.fam === 'Venatori') att += 1;
-  const name = e.boss ? B.name : d.name;
-  if (target.kind === 'drone') {
-    const dr = target.d; const dice = roll(); const total = dice[0] + dice[1] + att;
-    if (isHit(dice, total, dr.dif)) {
-      dr.hp -= d.dan; log(s, `${name} colpisce un drone.`);
-      if (dr.hp <= 0) { room.drones.splice(room.drones.indexOf(dr), 1); log(s, 'Il drone è distrutto.'); }
-    }
-    return;
-  }
-  const p = findPlayer(s, target.id);
-  const st = heroStats(s, p, room);
-  let dice = roll(); let total = dice[0] + dice[1] + att; let hit = isHit(dice, total, st.dif);
-  const pc = room.perCombat;
-  if (hit && p.hero === 'strix' && (pc['riav' + p.id] || 0) < (p.evo ? 2 : 1)) {
-    pc['riav' + p.id] = (pc['riav' + p.id] || 0) + 1;
-    log(s, `Strix riavvolge il tempo: ${name} ritira.`, p.id);
-    dice = roll(); total = dice[0] + dice[1] + att; hit = isHit(dice, total, st.dif);
-  }
-  if (hit && p.hero === 'vex' && p.evo && !room.flags['scaltraD' + p.id]) {
-    const i = dice[0] >= dice[1] ? 0 : 1; const nd = [...dice]; nd[i] = 7 - nd[i];
-    if (!isHit(nd, nd[0] + nd[1] + att, st.dif)) { dice = nd; total = nd[0] + nd[1] + att; hit = false; room.flags['scaltraD' + p.id] = true; log(s, 'Vex inganna il colpo (Scaltra).', p.id); }
-  }
-  if (hit) { const oc = p.items.find((x) => x.id === 'occhio' && x.eq && !x.ex); if (oc) { oc.ex = true; log(s, 'Occhio del Vuoto: il nemico ritira.', p.id); dice = roll(); total = dice[0] + dice[1] + att; hit = isHit(dice, total, st.dif); } }
-  room.attackedCount[p.id] = (room.attackedCount[p.id] || 0) + 1;
-  if (!hit) { log(s, `${name} → ${p.name}: ${dice[0]}+${dice[1]}+${att}=${total} contro Dif ${st.dif}: mancato.`, p.id); return; }
-  if (p.hero === 'ursa') {
-    const keyU = p.evo ? 'ursaR' + p.id : null;
-    if (p.evo ? !room.flags[keyU] : !pc['ursa' + p.id]) {
-      if (p.evo) room.flags[keyU] = true; else pc['ursa' + p.id] = true;
-      log(s, `${name} colpisce, ma la Pelle di quercia annulla il colpo.`, p.id); return;
-    }
-  }
-  const sc = p.items.find((x) => x.id === 'scudo' && x.eq && !x.ex);
-  if (sc) { sc.ex = true; log(s, `${name} colpisce, ma lo Scudo energetico assorbe il colpo.`, p.id); return; }
-  const dbl = dice[0] === dice[1];
-  let dmg = d.dan + (e.boss && e.bossId === 'vharok' && room.phase2 ? 1 : 0) + (dbl ? (d.trofeo ? 2 : 1) : 0);
-  if (d.contagio) dmg += contagio(s, p);
-  if (d.push && p.hero !== 'rakka') {
-    const pos = room.heroPos[p.id]; const dir = [Math.sign(pos[0] - e.pos[0]), Math.sign(pos[1] - e.pos[1])];
-    const np = [pos[0] + dir[0], pos[1] + dir[1]];
-    if (freeCell(room, np)) room.heroPos[p.id] = np; else dmg += 1;
-  }
-  if (d.net && p.hero !== 'rakka') room.flags['net' + p.id] = 'pending';
-  log(s, `${name} → ${p.name}: ${dice[0]}+${dice[1]}+${att}=${total} contro Dif ${st.dif}: colpito${dbl ? ' (doppio)' : ''}, ${dmg} danni.`, p.id);
-  damageHero(s, p, dmg, room);
+// danno inflitto da un'abilità o da un oggetto (non costa Attacco)
+function hit(s, room, p, e, n = 1, source = null) {
+  if (!room.enemies.includes(e)) return { killed: false };
+  if (e.boss && s.bossId === 'sssyra' && room.phase2 && rng(room.heroPos[p.id], e.pos) > 3 && source !== 'drone') { log(s, 'Sssyra è mimetizzata: serve essere adiacenti.', p.id); return { killed: false }; }
+  reflect(s, room, p, e);
+  return { killed: damageEnemy(s, room, e, n, p, source) };
+}
+function reflect(s, room, p, e) {
+  if (e.boss || !ENEMIES[e.type].mirror) return;
+  const k = 'mirror' + e.uid;
+  if (room.flags[k]) return;
+  room.flags[k] = true; log(s, 'Riflesso dello Specchio: 1 danno.', p.id); damageHero(s, p, 1, room);
 }
 
-function enemyReach(room, e) {
-  const d = e.boss ? BOSSES[e.bossId] : ENEMIES[e.type];
-  let g = d.gitt;
-  if (e.boss && e.bossId === 'zoonauta' && room.phase2) g = 3;
-  if (room.flags.blackout) g = Math.min(g, 2);
-  if (room.rangeBonus) g += 1;
-  return g;
+// ---------- turno dell'eroe ----------
+function rollEnergy(s, p, room, why) {
+  const t = room.hs[p.id];
+  t.dice = [d6(), d6(), d6()];
+  log(s, `${why || 'Energia'} di ${p.name}: ${t.dice.join(', ')}.`, p.id);
+  t.rid = s.seq;
 }
+function startHeroTurn(s, p, room) {
+  const prev = room.hs[p.id] || {};
+  room.hs[p.id] = { phase: 'energy', dice: [], asg: [0, 1, 2], vel: 0, att: 0, dif: 0, ability: false, flips: 0, art: false, net: prev.netNext ? 2 : 0 };
+  rollEnergy(s, p, room);
+}
+function beginCombat(s, p, room) {
+  if (room.inCombat && s.phase !== 'boss') return;
+  room.inCombat = true;
+  if (s.phase !== 'boss') startHeroTurn(s, p, room);
+}
+export function heroTotals(s, p, room, asg) {
+  const t = room.hs[p.id]; const st = heroStats(s, p, room); const a = asg || t.asg;
+  return { vel: Math.max(0, st.vel + t.dice[a[0]] - t.net), att: st.att + t.dice[a[1]], dif: st.dif + t.dice[a[2]] };
+}
+
+// ---------- nemici in azione ----------
 function targetsOf(s, room) {
   const t = [];
-  for (const [pid, pos] of Object.entries(room.heroPos)) { const p = findPlayer(s, pid); if (p && !p.ko) t.push({ kind: 'hero', id: pid, pos, pv: p.pv }); }
-  for (const d of room.drones) t.push({ kind: 'drone', d, pos: d.pos, pv: d.hp });
+  for (const [pid, pos] of Object.entries(room.heroPos)) { const p = findPlayer(s, pid); if (p && !p.ko) t.push({ kind: 'hero', id: pid, pos }); }
+  for (const d of room.drones) t.push({ kind: 'drone', d, pos: d.pos });
   return t;
 }
-const canHit = (room, e, from, t) => dist(from, t.pos) <= enemyReach(room, e) && los(room, from, t.pos);
-
-function enemyMove(s, room, e, target, mov) {
-  if (mov <= 0) return;
+function enemyReachable(room, e, budget) {
   const best = { [K(e.pos)]: 0 }; const q = [[e.pos, 0]];
   while (q.length) {
     q.sort((a, b) => a[1] - b[1]);
     const [c, cost] = q.shift();
+    if (cost > (best[K(c)] ?? 99)) continue;
     for (const n of neighbors(c)) {
-      if (blockedTerrain(room, n) || figureAt(room, n)) continue;
-      const nc = cost + (room.terrain[K(n)] === 'D' ? 2 : 1);
-      if (nc > mov) continue;
+      if (blockedTerrain(room, n)) continue;
+      const f = figureAt(room, n);
+      if (f && f.kind !== 'enemy') continue; // passano tra i nemici, non tra eroi e droni
+      const nc = cost + stepCost(c, n) + (room.terrain[K(n)] === 'D' ? 2 : 0);
+      if (nc > budget) continue;
       if (best[K(n)] == null || nc < best[K(n)]) { best[K(n)] = nc; q.push([n, nc]); }
     }
   }
-  let choice = null; let score = null;
-  for (const [k, cost] of Object.entries(best)) {
+  return best;
+}
+function enemyMove(s, room, e) {
+  const st = enemyStats(s, room, e);
+  const ts = targetsOf(s, room); if (!ts.length || st.vel <= 0) return null;
+  const reach = enemyReachable(room, e, st.vel);
+  const orig = e.pos; let choice = null; let score = null;
+  for (const [k, cost] of Object.entries(reach)) {
     const c = k.split(',').map(Number);
-    const sc = [canHit(room, e, c, target) ? 0 : 1, dist(c, target.pos), cost];
+    if (!eq(c, orig) && figureAt(room, c)) continue;
+    e.pos = c;
+    const inR = ts.filter((t) => rng(c, t.pos) <= st.gitt && los(room, c, t.pos));
+    const near = Math.min(...ts.map((t) => rng(c, t.pos)));
+    let sc;
+    if (inR.length) { const dd = Math.min(...inR.map((t) => rng(c, t.pos))); sc = [0, st.gitt - dd, cost]; }
+    else sc = [1, near, cost];
     if (!score || sc[0] < score[0] || (sc[0] === score[0] && (sc[1] < score[1] || (sc[1] === score[1] && sc[2] < score[2])))) { score = sc; choice = c; }
   }
-  if (choice) e.pos = choice;
+  e.pos = orig;
+  if (choice && !eq(choice, orig)) { e.pos = choice; return { from: orig, to: choice }; }
+  return null;
+}
+function enemyTarget(s, room, e) {
+  const st = enemyStats(s, room, e);
+  const ts = targetsOf(s, room).filter((t) => rng(e.pos, t.pos) <= st.gitt && los(room, e.pos, t.pos));
+  ts.sort((a, b) => (a.kind === 'hero' ? 0 : 1) - (b.kind === 'hero' ? 0 : 1) || rng(e.pos, a.pos) - rng(e.pos, b.pos));
+  return ts[0] || null;
 }
 
-function enemyAct(s, room, e) {
+function monsterPhase(s, room) {
+  const ev = []; room.events = ev; room.evId = ++s.evSeq;
   if (s.phase === 'lost' || s.phase === 'won') return;
-  if (e.skip) { e.skip = false; return; }
-  const d = ENEMIES[e.type];
-  const ts = targetsOf(s, room);
-  if (!ts.length) return;
-  if (d.sniper) {
-    const adj = ts.find((t) => dist(t.pos, e.pos) <= 1);
-    if (adj) { const opts = neighbors(e.pos).filter((c) => freeCell(room, c)).sort((a, b) => dist(b, adj.pos) - dist(a, adj.pos)); if (opts[0]) e.pos = opts[0]; }
+  const boss = room.enemies.find((e) => e.boss);
+  // abilità speciali prima del movimento
+  if (boss) {
+    if (s.bossId === 'regina' && room.round % 2 === 0) { const e = spawnEnemy(s, room, 'scheggia', boss.pos, true); if (e) { log(s, 'La Regina evoca una Scheggia.'); ev.push({ t: 'spawn', uid: e.uid }); } }
+    if (s.bossId === 'vharok' && room.phase2 && !room.flags.pup2 && !room.enemies.some((e) => !e.boss && e.type === 'segugio')) { room.flags.pup2 = true; const e = spawnEnemy(s, room, 'segugio', boss.pos, true); if (e) { log(s, 'Un nuovo Segugio raggiunge Vharok.'); ev.push({ t: 'spawn', uid: e.uid }); } }
   }
-  ts.sort((a, b) => dist(a.pos, e.pos) - dist(b.pos, e.pos) || a.pv - b.pv);
-  let t = ts.find((x) => canHit(room, e, e.pos, x));
-  if (!t || e.type === 'segugio') {
-    const goal = ts[0];
-    if (!(t && dist(e.pos, t.pos) <= 1)) enemyMove(s, room, e, goal, d.mov);
-    t = ts.find((x) => canHit(room, e, e.pos, x));
+  for (const e of room.enemies) if (!e.boss && ENEMIES[e.type].healer && !e.skip) {
+    for (const o of room.enemies) if (o !== e && !o.boss && ENEMIES[o.type].fam === 'Cristallidi' && o.pv < o.pvMax) { o.pv++; ev.push({ t: 'heal', uid: o.uid }); }
   }
-  if (t) enemyAttack(s, room, e, t);
+  const heroes = Object.values(room.heroPos);
+  const nearest = (e) => Math.min(...heroes.map((h) => rng(e.pos, h)));
+  // 1) movimento, dal nemico più vicino
+  const order = [...room.enemies].sort((a, b) => nearest(a) - nearest(b));
+  for (const e of order) {
+    if (!room.enemies.includes(e)) continue;
+    if (e.skip) { ev.push({ t: 'skip', uid: e.uid }); continue; }
+    if (!e.boss && ENEMIES[e.type].immovable && enemyStats(s, room, e).vel <= 0) continue;
+    const m = enemyMove(s, room, e);
+    if (m) ev.push({ t: 'move', uid: e.uid, from: m.from, to: m.to });
+  }
+  // 2) attacco: ogni nemico in gittata e in vista sceglie il bersaglio più vicino
+  const onHero = {}; const onDrone = {};
+  for (const e of order) {
+    if (!room.enemies.includes(e) || e.skip) continue;
+    if (e.boss) {
+      const bst = enemyStats(s, room, e);
+      for (const h of targetsOf(s, room).filter((x) => x.kind === 'hero' && rng(e.pos, x.pos) <= bst.gitt && los(room, e.pos, x.pos))) {
+        (onHero[h.id] = onHero[h.id] || []).push(e); ev.push({ t: 'atk', uid: e.uid, to: h.id, drone: null });
+      }
+      continue;
+    }
+    const t = enemyTarget(s, room, e); if (!t) continue;
+    if (t.kind === 'hero') (onHero[t.id] = onHero[t.id] || []).push(e); else (onDrone[t.d.uid] = onDrone[t.d.uid] || []).push(e);
+    ev.push({ t: 'atk', uid: e.uid, to: t.kind === 'hero' ? t.id : null, drone: t.kind === 'drone' ? t.d.uid : null });
+  }
+  for (const [duid, es] of Object.entries(onDrone)) {
+    const d = room.drones.find((x) => String(x.uid) === duid); if (!d) continue;
+    const sum = es.reduce((a, e) => a + enemyStats(s, room, e).att, 0); const dmg = Math.floor(sum / 3);
+    if (dmg > 0) { d.hp -= dmg; log(s, `I nemici colpiscono un drone: ${dmg} danni.`); if (d.hp <= 0) { room.drones.splice(room.drones.indexOf(d), 1); log(s, 'Il drone è distrutto.'); } }
+  }
+  for (const [pid, es] of Object.entries(onHero)) {
+    if (s.phase === 'lost' || s.phase === 'won') break;
+    const p = findPlayer(s, pid); const t = room.hs[pid];
+    const dif = t && t.dif ? t.dif : heroStats(s, p, room).dif;
+    const sum = es.reduce((a, e) => a + enemyStats(s, room, e).att, 0);
+    let dmg = Math.floor(sum / dif);
+    const names = es.map((e) => edef(e).name.split(',')[0]).join(', ');
+    let note = '';
+    if (dmg > 0 && es.some((e) => !e.boss && ENEMIES[e.type].trofeo)) { dmg += 1; note += ' Trofeo +1.'; }
+    if (dmg >= 2 && p.hero === 'ursa') {
+      if ((room.perCombat['ursa' + pid] || 0) < (p.evo ? 2 : 1)) { room.perCombat['ursa' + pid] = (room.perCombat['ursa' + pid] || 0) + 1; dmg -= 1; note += ' Pelle di quercia −1.'; }
+    }
+    if (dmg > 0) { const sc = p.items.find((x) => x.id === 'scudo' && x.eq && !x.ex); if (sc) { sc.ex = true; dmg = 0; note += ' Lo Scudo energetico assorbe tutto.'; } }
+    if (dmg > 0 && es.some((e) => (e.boss ? BOSSES[e.bossId].contagio : ENEMIES[e.type].contagio))) dmg += contagio(s, p);
+    if (dmg > 0 && p.hero !== 'rakka') {
+      if (es.some((e) => !e.boss && ENEMIES[e.type].net)) { if (t) t.netNext = true; note += ' Sei nella Rete.'; }
+      const br = es.find((e) => !e.boss && ENEMIES[e.type].push);
+      if (br) {
+        const pos = room.heroPos[pid]; const np = [pos[0] + Math.sign(pos[0] - br.pos[0]), pos[1] + Math.sign(pos[1] - br.pos[1])];
+        if (freeCell(room, np)) { room.heroPos[pid] = np; note += ' Spinto indietro.'; }
+      }
+    }
+    log(s, `Attaccano ${p.name}: ${names}. Attacco ${sum} ÷ Difesa ${dif} = ${Math.max(0, dmg)} ${dmg === 1 ? 'danno' : 'danni'}.${note}`, pid);
+    ev.push({ t: 'dmg', pid, n: Math.max(0, dmg), sum, dif });
+    damageHero(s, p, dmg, room);
+    if (p.hero === 'ursa' && es.length >= 2 && !p.ko && s.phase !== 'lost') spark(s, p, 'muraglia');
+  }
+  for (const e of room.enemies) e.skip = false;
+  if (boss && s.bossId === 'sssyra' && room.phase2 && room.enemies.includes(boss)) {
+    const near = heroes.slice().sort((a, b) => rng(a, boss.pos) - rng(b, boss.pos))[0];
+    const from = boss.pos;
+    if (near) for (let i = 0; i < 2; i++) { const o = neighbors(boss.pos).filter((c) => freeCell(room, c)).sort((a, b) => rng(b, near) - rng(a, near))[0]; if (o) boss.pos = o; }
+    if (!eq(from, boss.pos)) ev.push({ t: 'move', uid: boss.uid, from, to: boss.pos });
+  }
+  if (boss && s.bossId === 'regina' && room.phase2 && boss.pv > 0) boss.pv = Math.min(boss.pvMax, boss.pv + 1);
+}
+
+function newRound(s, room, pids) {
+  room.round++;
+  for (const k of Object.keys(room.flags)) if (k.startsWith('mirror')) delete room.flags[k];
+  for (const pid of pids) {
+    const p = findPlayer(s, pid);
+    if (!room.heroPos[pid] || s.phase === 'lost') continue;
+    if (room.terrain[K(room.heroPos[pid])] === 'V') { log(s, `${p.name} è su una casella contaminata.`, pid); const extra = contagio(s, p); if (extra) damageHero(s, p, extra, room); }
+  }
 }
 
 // ---------- esplorazione ----------
 function startChoice(s, p) {
   p.stage = 'choose';
-  const n = (p.hero === 'kiro' ? 3 : 2) + (p.peek || 0);
-  p.peek = 0;
+  const n = p.hero === 'kiro' ? 3 : 2;
   p.choices = [];
   for (let i = 0; i < n && s.decks.modules.length; i++) p.choices.push(s.decks.modules.shift());
 }
@@ -450,20 +507,23 @@ function startChoice(s, p) {
 function enterModule(s, p, modId) {
   const mod = MODULES.find((m) => m.id === modId);
   const room = buildRoom(mod);
-  room.attackedCount = {};
-  p.room = room; p.stage = 'room'; p.sparkMod = false; p.pxMod = 0; p.weaponOff = p.weaponOff || false;
+  p.room = room; p.stage = 'room'; p.sparkMod = false; p.pxMod = 0;
   room.heroPos[p.id] = [2, 4];
   log(s, `${p.name} entra: ${mod.name}.`, p.id);
   spendOss(s, p, 1);
   if (s.phase === 'lost') return;
   for (const color of ['R', 'N', 'G']) if (room.artigli[color]) spawnFromDeck(s, room, tierFor(s, color), room.artigli[color]);
-  while (p.ambush > 0) { p.ambush--; spawnFromDeck(s, room, 'minor', [2, 3]); }
+  if (s.ponte >= 3 && room.enemies.length) p.ambush++;
+  while (p.ambush > 0) { p.ambush--; spawnFromDeck(s, room, 'minor', [2, 2]); }
   if (d6() <= 2) resolveAlarm(s, p, room);
   if (s.phase === 'lost') return;
   delete room.heroPos[p.id];
   room.heroPos[p.id] = nearestFree(room, [2, 4]);
-  room.inCombat = room.enemies.length > 0;
-  if (room.inCombat) log(s, `Scontro! ${room.enemies.map((e) => ENEMIES[e.type].name).join(', ')}.`, p.id);
+  room.entered = true;
+  if (room.enemies.length) {
+    log(s, `Scontro! ${room.enemies.map((e) => ENEMIES[e.type].name).join(', ')}.`, p.id);
+    beginCombat(s, p, room);
+  }
 }
 
 function resolveAlarm(s, p, room) {
@@ -486,7 +546,7 @@ function resolveAlarm(s, p, room) {
     case 'segnale': gainPx(s, p, 1); break;
     default: break;
   }
-  if (room.enemies.length) room.inCombat = true;
+  if (room.enemies.length && room.entered && !room.inCombat) beginCombat(s, p, room);
 }
 
 function enterCell(s, p, room, c) {
@@ -498,16 +558,16 @@ function enterCell(s, p, room, c) {
   if (!sym) return;
   switch (sym) {
     case 'C': delete room.objects[k]; drawItem(s, p); break;
-    case 'H': delete room.objects[k]; heal(p, 2); p.items.forEach((x) => (x.ex = false)); p.weaponOff = false; log(s, `${p.name} usa il Kit medico: Riposa, +2 PV.`, p.id); break;
+    case 'H': delete room.objects[k]; heal(p, 2); p.items.forEach((x) => (x.ex = false)); p.weaponOff = false; log(s, `${p.name} usa il Kit medico: +2 PV e Reperti ricaricati.`, p.id); break;
     case 'O': delete room.objects[k]; p.oss = Math.min(6, p.oss + 2); log(s, `${p.name} trova una bombola: Ossigeno +2.`, p.id); break;
     case 'E': delete room.objects[k]; gainPx(s, p, 1); log(s, `${p.name} raccoglie un Cristallo d'Etere: +1 PX.`, p.id); break;
     case 'P': {
       delete room.objects[k];
-      if (d6() <= 2) { log(s, 'Il prigioniero è un Esploratore vetrificato!', p.id); spawnEnemy(s, room, 'esploratore', c); room.inCombat = true; }
+      if (d6() <= 2) { log(s, 'Il prigioniero è un Esploratore vetrificato!', p.id); spawnEnemy(s, room, 'esploratore', c); beginCombat(s, p, room); }
       else { log(s, 'Un sopravvissuto! +1 PX e un Reperto.', p.id); gainPx(s, p, 1); drawItem(s, p); }
       break;
     }
-    case 'A': p.pending = { type: 'altare', cell: c }; break;
+    case 'A': if (!room.inCombat) p.pending = { type: 'altare', cell: c }; break;
     case 'Z': if (p.hero === 'rakka') break; { const r = d6(); log(s, `Trappola! Tiro ${r}.`, p.id); if (r <= 2) damageHero(s, p, 1, room); } break;
     default: break;
   }
@@ -517,7 +577,7 @@ function exitRoom(s, p) {
   const room = p.room;
   s.decks.modules.push(room.mod);
   if (p.hero === 'vex' && room.hadCombat && !room.tookDamage[p.id]) spark(s, p, 'nessun graffio');
-  p.room = null; p.done++; p.weaponOff = p.weaponOff && true;
+  p.room = null; p.done++;
   if (p.done >= 3) { p.stage = 'wait'; log(s, `${p.name} raggiunge l'Ascensore.`, p.id); checkElevator(s); }
   else startChoice(s, p);
 }
@@ -535,92 +595,47 @@ function checkElevator(s) {
 }
 
 function endCombatIfClear(s, p, room) {
-  if (!room.inCombat || room.enemies.length) return;
-  room.inCombat = false; room.hadCombat = true; room.drones = [];
+  if (!room.inCombat || room.enemies.length || s.phase === 'boss') return;
+  room.inCombat = false; room.hadCombat = true; room.drones = []; room.hs = {};
   const r = d6() + d6();
   const need = room.lootBonus ? 7 : 9;
   log(s, `Stanza libera! Bottino: ${r} (serve ${need}).`, p.id);
   if (r >= need) drawItem(s, p);
+  p.pending = { type: 'reward' };
 }
 
 // ---------- boss ----------
 function startBoss(s) {
   s.phase = 'boss';
-  const room = buildRoom(BOSS_ROOM); room.attackedCount = {}; room.boss = true;
+  const room = buildRoom(BOSS_ROOM); room.boss = true;
   const n = s.players.length; const B = BOSSES[s.bossId];
-  room.bossDice = n + 1;
-  const boss = { uid: uidSeq++, boss: true, bossId: s.bossId, color: 'B', pos: [2, 0], pv: 6 * (n + 1), pvMax: 6 * (n + 1), skip: false };
+  const pv = B.pv + B.pvPer * n;
+  const boss = { uid: uidSeq++, boss: true, bossId: s.bossId, color: 'B', pos: [2, 0], pv, pvMax: pv, skip: false };
   room.enemies.push(boss);
   const cols = n === 1 ? [2] : n === 2 ? [1, 3] : n === 3 ? [1, 2, 3] : [0, 1, 3, 4];
   s.players.forEach((p, i) => { room.heroPos[p.id] = [cols[i], 4]; p.stage = 'boss'; p.room = null; });
   if (B.ally) spawnEnemy(s, room, B.ally, room.artigli.N, true);
-  room.turn = 0; room.actions = 2; room.inCombat = true;
+  room.order = s.players.map((p) => p.id); room.turn = 0; room.inCombat = true;
   s.bossRoom = room;
   log(s, `Il Ponte di comando. Vi attende ${B.name}! ${B.f1}`);
+  startHeroTurn(s, findPlayer(s, room.order[0]), room);
 }
 function checkBossPhase(s, room) {
   const boss = room.enemies.find((e) => e.boss);
   if (!boss || room.phase2) return;
-  const lost = Math.ceil(room.bossDice / 2) * 6;
-  if (boss.pv <= boss.pvMax - lost) { room.phase2 = true; log(s, `FASE 2! ${BOSSES[boss.bossId].f2}`); }
-}
-function bossTurn(s, room) {
-  const boss = room.enemies.find((e) => e.boss);
-  const B = BOSSES[s.bossId];
-  for (const e of [...room.enemies].filter((x) => !x.boss).sort((a, b) => COLOR_ORDER.indexOf(a.color) - COLOR_ORDER.indexOf(b.color))) {
-    if (room.enemies.includes(e)) enemyAct(s, room, e);
-  }
-  if (!boss || s.phase !== 'boss') return;
-  if (boss.skip) { boss.skip = false; }
-  else {
-    if (s.bossId === 'regina' && room.round % 2 === 0) { const e = spawnEnemy(s, room, 'scheggia', boss.pos, true); if (e) log(s, 'La Regina evoca una Scheggia.'); }
-    if (s.bossId === 'vharok' && room.phase2 && !room.enemies.some((e) => !e.boss && e.type === 'segugio')) { if (spawnEnemy(s, room, 'segugio', boss.pos, true)) log(s, 'Un nuovo Segugio raggiunge Vharok.'); }
-    let ts = targetsOf(s, room).filter((t) => t.kind === 'hero');
-    let inReach = ts.filter((t) => canHit(room, boss, boss.pos, t));
-    if (!inReach.length && B.mov > 0 && ts.length) {
-      ts.sort((a, b) => dist(a.pos, boss.pos) - dist(b.pos, boss.pos) || a.pv - b.pv);
-      enemyMove(s, room, boss, ts[0], B.mov);
-      inReach = targetsOf(s, room).filter((t) => t.kind === 'hero' && canHit(room, boss, boss.pos, t));
-    }
-    for (const t of inReach) { if (s.phase !== 'boss') break; enemyAttack(s, room, boss, t); }
-    if (s.bossId === 'sssyra' && room.phase2) {
-      const hs = targetsOf(s, room); const near = hs.sort((a, b) => dist(a.pos, boss.pos) - dist(b.pos, boss.pos))[0];
-      if (near) for (let i = 0; i < 2; i++) { const o = neighbors(boss.pos).filter((c) => freeCell(room, c)).sort((a, b) => dist(b, near.pos) - dist(a, near.pos))[0]; if (o) boss.pos = o; }
-    }
-  }
-  if (s.bossId === 'regina' && room.phase2 && boss.pv > 0) boss.pv = Math.min(boss.pvMax, boss.pv + 1);
-}
-
-// ---------- round ----------
-function newRound(s, room, pids) {
-  room.round++; room.actions = 2; room.abilityUsed = {};
-  pids = pids.filter((pid) => room.heroPos[pid]);
-  for (const k of Object.keys(room.flags)) if (k.startsWith('scaltra') || k.startsWith('ursaR')) delete room.flags[k];
-  room.flags.siero = {};
-  for (const pid of pids) {
-    if (room.flags['net' + pid] === 'pending') room.flags['net' + pid] = 'now'; else delete room.flags['net' + pid];
-    const p = findPlayer(s, pid);
-    if (p.hero === 'ursa' && (room.attackedCount[pid] || 0) >= 2 && !p.ko) spark(s, p, 'muraglia');
-    room.attackedCount[pid] = 0;
-    if (room.terrain[K(room.heroPos[pid])] === 'V') { log(s, `${p.name} è su una casella contaminata.`, pid); const extra = contagio(s, p); if (extra) damageHero(s, p, extra, room); }
-  }
-  for (const e of room.enemies) if (!e.boss && ENEMIES[e.type].healer) {
-    for (const o of room.enemies) if (o !== e && !o.boss && ENEMIES[o.type].fam === 'Cristallidi') o.pv = Math.min(o.pvMax, o.pv + 1);
-  }
-}
-
-function enemiesPhase(s, p, room) {
-  const order = [...room.enemies].sort((a, b) => COLOR_ORDER.indexOf(a.color) - COLOR_ORDER.indexOf(b.color));
-  for (const e of order) { if (room.enemies.includes(e)) enemyAct(s, room, e); }
+  if (boss.pv <= Math.floor(boss.pvMax / 2)) { room.phase2 = true; log(s, `FASE 2! ${BOSSES[boss.bossId].f2}`); }
 }
 
 // ---------- azioni ----------
-const ABILITY_IN_FREE = ['cura', 'rinascita'];
-
 export function apply(s, pid, a) {
   const p = findPlayer(s, pid);
   if (!p || s.phase === 'lost' || s.phase === 'won') return 'Partita finita.';
   try { return act(s, p, a) || null; } catch (err) { console.error(err); return 'Azione non valida.'; }
+}
+
+export function isMyTurn(s, p) {
+  if (s.phase !== 'boss') return true;
+  const room = s.bossRoom; return room.order[room.turn] === p.id;
 }
 
 function act(s, p, a) {
@@ -645,107 +660,141 @@ function act(s, p, a) {
   const room = roomOf(s, p);
   if (!room) return 'Non sei in una stanza.';
   const boss = s.phase === 'boss';
-  const combat = boss || room.inCombat;
-  if (boss) {
-    const alive = s.players.filter((x) => !x.ko);
-    if (alive[room.turn % alive.length].id !== p.id && !['shop'].includes(a.type)) return 'Non è il tuo turno.';
+  const combat = inCombat(s, room);
+  if (boss && !isMyTurn(s, p) && a.type !== 'use') return 'Non è il tuo turno.';
+  const t = combat ? room.hs[p.id] : null;
+  if (combat && !t) return 'Attendi il tuo turno.';
+
+  // fase Energia
+  if (combat && t.phase === 'energy') {
+    if (a.type === 'assign') {
+      const g = a.asg;
+      if (!Array.isArray(g) || g.length !== 3 || [...g].sort().join() !== '0,1,2') return 'Assegna un dado a ogni abilità.';
+      t.asg = g; const tot = heroTotals(s, p, room, g);
+      t.vel = tot.vel; t.att = tot.att; t.dif = tot.dif; t.phase = 'act';
+      log(s, `${p.name}: Velocità ${t.vel}, Attacco ${t.att}, Difesa ${t.dif}${t.net ? ' (Rete −2 Velocità)' : ''}.`, p.id);
+      return;
+    }
+    if (a.type === 'flip') {
+      if (p.hero !== 'vex') return 'Solo Vex può girare i dadi.';
+      if (t.flips >= (p.evo ? 2 : 1)) return 'Hai già usato Scaltra in questo turno.';
+      const i = a.die; if (![0, 1, 2].includes(i)) return 'Dado non valido.';
+      const old = t.dice[i]; t.dice[i] = 7 - old; t.flips++;
+      log(s, `Scaltra: Vex gira un dado da ${old} a ${t.dice[i]}.`, p.id); return;
+    }
+    if (a.type === 'reroll') {
+      if (a.via === 'occhio') {
+        const oc = p.items.find((x) => x.id === 'occhio' && x.eq && !x.ex); if (!oc) return 'Non hai l\'Occhio del Vuoto pronto.';
+        oc.ex = true; rollEnergy(s, p, room, 'Occhio del Vuoto: nuova Energia'); return;
+      }
+      if (p.hero !== 'strix') return 'Solo Strix può ritirare.';
+      const used = room.perCombat['riav' + p.id] || 0;
+      if (used >= (p.evo ? 2 : 1)) return 'Riavvolgere già usato in questo scontro.';
+      room.perCombat['riav' + p.id] = used + 1; rollEnergy(s, p, room, 'Riavvolgere: nuova Energia'); return;
+    }
+    if (!['use'].includes(a.type)) return 'Prima assegna i dadi Energia.';
   }
-  const spend = () => { if (combat) room.actions--; };
-  const needAction = () => combat && room.actions <= 0;
+  const spendVel = (n) => { if (!combat) return true; if (t.vel < n) return false; t.vel -= n; return true; };
 
   switch (a.type) {
     case 'move': {
-      if (needAction()) return 'Azioni finite: termina il turno.';
-      if (combat && room.flags['net' + p.id] === 'now') return 'Sei nella Rete: questo turno non puoi muoverti.';
-      const st = heroStats(s, p, room);
-      const r = reachable(s, p, room, combat ? st.mov : null);
-      if (r[K(a.to)] == null) return 'Casella non raggiungibile.';
-      room.heroPos[p.id] = a.to; spend();
+      const r = reachable(s, p, room, combat ? t.vel : null);
+      const cost = r[K(a.to)];
+      if (cost == null) return combat ? 'Velocità insufficiente o casella non raggiungibile.' : 'Casella non raggiungibile.';
+      spendVel(cost); room.heroPos[p.id] = a.to;
       enterCell(s, p, room, a.to);
       break;
     }
     case 'attack': {
       if (!combat) return 'Nessun nemico.';
-      if (needAction()) return 'Azioni finite: termina il turno.';
       const e = room.enemies.find((x) => x.uid === a.target); if (!e) return 'Bersaglio non valido.';
-      const st = heroStats(s, p, room); const from = room.heroPos[p.id];
-      if (e.boss && s.bossId === 'sssyra' && room.phase2 && dist(from, e.pos) > 1) return 'Mimetismo: solo da adiacente.';
-      if (dist(from, e.pos) > st.gitt || !los(room, from, e.pos, p.hero === 'kiro' && p.evo)) return 'Fuori portata o senza linea di vista.';
-      spend();
-      heroAttack(s, room, p, e, { source: dist(from, e.pos) >= 4 ? 'ranged' : null });
+      if (!attackTargets(s, p).includes(e.uid)) return 'Fuori gittata o senza linea di vista.';
+      const cost = attackCost(s, p, room, e);
+      if (t.att < cost) return `Servono ${cost} punti Attacco.`;
+      t.att -= cost; if (hasEq(p, 'artigli') && !p.weaponOff) t.art = true;
+      const from = room.heroPos[p.id];
+      log(s, `${p.name} spende ${cost} Attacco contro ${edef(e).name.split(',')[0]}.`, p.id);
+      reflect(s, room, p, e);
+      damageEnemy(s, room, e, 1, p, rng(from, e.pos) >= 6 ? 'ranged' : null);
       break;
     }
     case 'ability': {
       const f = heroForm(p); const id = f.ability.id;
-      if (!combat && !ABILITY_IN_FREE.includes(id)) return 'Questa abilità si usa solo negli scontri.';
-      if (combat && needAction()) return 'Azioni finite: termina il turno.';
-      if (room.abilityUsed[p.id]) return 'Abilità già usata in questo round.';
+      const free = ['cura', 'rinascita'].includes(id);
+      if (!combat && !free) return 'Questa abilità si usa solo negli scontri.';
+      if (combat && t.ability) return 'Abilità già usata in questo turno.';
       if (!combat && room.flags['freeAbil' + p.id]) return 'Già usata in questo Modulo.';
       const err = ability(s, p, room, id, a);
       if (err) return err;
-      room.abilityUsed[p.id] = true; if (!combat) room.flags['freeAbil' + p.id] = true;
-      spend(); spendOss(s, p, 1);
+      if (combat) t.ability = true; else room.flags['freeAbil' + p.id] = true;
+      spendOss(s, p, 1);
       break;
     }
     case 'use': {
       const it = p.items[a.idx]; if (!it) return;
       const def = ITEMS[it.id]; if (def.type !== 'consumabile') return 'Non è un consumabile.';
-      if (needAction()) return 'Azioni finite.';
       if (it.id === 'granata') {
         if (!combat) return 'Nessun nemico.';
+        if (t.phase !== 'act') return 'Prima assegna i dadi Energia.';
         const e = room.enemies.find((x) => x.uid === a.target);
-        if (!e || dist(room.heroPos[p.id], e.pos) > 3) return 'Scegli un nemico entro 3.';
+        if (!e || dist(room.heroPos[p.id], e.pos) > 3) return 'Scegli un nemico entro 3 caselle.';
+        log(s, `${p.name} lancia una Granata sonica!`, p.id);
         const hits = room.enemies.filter((x) => x === e || dist(x.pos, e.pos) <= 1);
-        for (const x of hits) if (room.enemies.includes(x)) heroAttack(s, room, p, x, { attOverride: !x.boss && ENEMIES[x.type].fam === 'Cristallidi' ? 4 : 2, danOverride: 1, noWeapon: true });
+        for (const x of hits) hit(s, room, p, x, !x.boss && ENEMIES[x.type].fam === 'Cristallidi' ? 2 : 1);
+      } else if (it.id === 'siero') {
+        if (!combat || t.phase !== 'act') return 'Usalo dopo aver assegnato i dadi, durante uno scontro.';
+        t.att += 3;
       } else if (it.id === 'stim') heal(p, 2);
-      else if (it.id === 'nano') heal(p, 6);
+      else if (it.id === 'nano') heal(p, 99);
       else if (it.id === 'bombola') p.oss = Math.min(6, p.oss + 3);
-      else if (it.id === 'siero') { room.flags.siero = room.flags.siero || {}; room.flags.siero[p.id] = true; }
-      log(s, `${p.name} usa ${def.name}.`, p.id);
-      removeItem(s, p, it); spend();
+      if (it.id !== 'granata') log(s, `${p.name} usa ${def.name}.`, p.id);
+      removeItem(s, p, it);
       break;
     }
     case 'interact': {
-      if (needAction()) return 'Azioni finite.';
       const c = a.cell; const sym = room.objects[K(c)];
       if (dist(room.heroPos[p.id], c) > 1) return 'Devi essere adiacente.';
+      if (sym !== 'L' && sym !== 'T') return 'Niente da attivare qui.';
+      if (combat && t.vel < 2) return 'Servono 2 punti Velocità.';
       if (sym === 'L') {
+        spendVel(2);
         if (p.hero === 'gekk' || d6() >= 4) { delete room.objects[K(c)]; log(s, `${p.name} apre lo scrigno sigillato!`, p.id); drawItem(s, p); drawItem(s, p); }
         else { log(s, 'La serratura resiste e scatta l\'allarme.', p.id); resolveAlarm(s, p, room); }
-      } else if (sym === 'T') {
+      } else {
         if (boss) {
           if (room.usedTerminals[K(c)]) return 'Terminale già usato.';
-          room.usedTerminals[K(c)] = true;
+          spendVel(2); room.usedTerminals[K(c)] = true;
           const b = room.enemies.find((e) => e.boss);
-          log(s, `${p.name} attiva un terminale del Ponte di comando!`, p.id);
-          heroAttack(s, room, p, b, { attOverride: 4, danOverride: 2, noWeapon: true });
+          log(s, `${p.name} attiva un terminale del Ponte di comando: 2 danni al Boss!`, p.id);
+          damageEnemy(s, room, b, 2, p);
         } else {
           if (!combat) return 'Nessun nemico da bloccare.';
           if (room.perCombat.terminal) return 'Terminale già usato in questo scontro.';
-          const e = [...room.enemies].sort((x, y) => ENEMIES[y.type].att - ENEMIES[x.type].att)[0];
+          spendVel(2);
+          const e = [...room.enemies].sort((x, y) => enemyStats(s, room, y).att - enemyStats(s, room, x).att)[0];
           room.perCombat.terminal = true; e.skip = true;
           log(s, `Terminale: ${ENEMIES[e.type].name} salta il prossimo turno.`, p.id);
         }
-      } else return 'Niente da attivare qui.';
-      spend();
+      }
       break;
     }
     case 'shop': return shop(s, p, room, a);
     case 'end': {
       if (!combat) return;
+      t.phase = 'done';
       if (boss) {
-        const alive = s.players.filter((x) => !x.ko);
-        room.turn++; room.actions = 2;
-        if (room.turn % alive.length === 0) {
-          bossTurn(s, room);
-          if (s.phase === 'boss') newRound(s, room, alive.map((x) => x.id));
-          room.turn = 0;
-        }
-      } else {
-        enemiesPhase(s, p, room);
-        if (s.phase === 'lost') return;
-        newRound(s, room, [p.id]);
+        room.turn++;
+        if (room.turn < room.order.length) { startHeroTurn(s, findPlayer(s, room.order[room.turn]), room); return; }
+        monsterPhase(s, room);
+        if (s.phase !== 'boss') return;
+        newRound(s, room, room.order);
+        room.turn = 0; startHeroTurn(s, findPlayer(s, room.order[0]), room);
+        return;
       }
+      monsterPhase(s, room);
+      if (s.phase === 'lost') return;
+      newRound(s, room, [p.id]);
+      if (room.inCombat && room.enemies.length) startHeroTurn(s, p, room);
       break;
     }
     case 'exit': {
@@ -755,22 +804,40 @@ function act(s, p, a) {
     }
     default: return 'Azione sconosciuta.';
   }
-  if (!boss) endCombatIfClear(s, p, room);
+  endCombatIfClear(s, p, room);
+}
+export function attackCost(s, p, room, e) {
+  const t = room.hs[p.id];
+  let c = enemyStats(s, room, e).dif;
+  if (hasEq(p, 'artigli') && !p.weaponOff && t && !t.art) c -= 1;
+  return Math.max(1, c);
 }
 
 function answer(s, p, a) {
   const pd = p.pending; if (!pd) return;
   const room = roomOf(s, p);
+  if (pd.type === 'reward') {
+    if (a.heal) { p.pv = pvMax(p); log(s, `${p.name} si cura completamente.`, p.id); }
+    else if (['vel', 'att', 'dif', 'gitt'].includes(a.stat)) {
+      const f = heroForm(p);
+      if (f[a.stat] + p.up[a.stat] >= STAT_MAX[a.stat]) return 'Questa abilità è già al massimo.';
+      p.up[a.stat]++;
+      log(s, `${p.name} potenzia ${{ vel: 'Velocità', att: 'Attacco', dif: 'Difesa', gitt: 'Gittata' }[a.stat]} (+1).`, p.id);
+    } else return 'Scegli un potenziamento o la cura.';
+    p.pending = null; return;
+  }
   if (pd.type === 'altare') {
-    if (a.yes) { delete room.objects[K(pd.cell)]; log(s, `${p.name} offre 2 PV all'Altare.`, p.id); p.pending = null; damageHero(s, p, 2, room); if (s.phase !== 'lost') spark(s, p, 'Altare', true); return; }
     delete room.objects[K(pd.cell)];
+    p.pending = null;
+    if (a.yes) { log(s, `${p.name} offre 2 PV all'Altare.`, p.id); damageHero(s, p, 2, room); if (s.phase !== 'lost') spark(s, p, 'Altare', true); }
+    return;
   }
   if (pd.type === 'shopItem') {
     if (a.pick != null) {
       const id = pd.options[a.pick]; const cost = Math.max(1, ITEMS[id].value - (p.hero === 'brann' ? 1 : 0));
       if (p.px < cost) return 'PX insufficienti.';
       p.px -= cost; p.items.push({ id, eq: false, ex: false });
-      const t = ITEMS[id].type; if (['arma', 'corazza', 'artefatto'].includes(t) && !p.items.some((x) => x.eq && ITEMS[x.id].type === t)) p.items[p.items.length - 1].eq = true;
+      const ty = ITEMS[id].type; if (['arma', 'corazza', 'artefatto'].includes(ty) && !p.items.some((x) => x.eq && ITEMS[x.id].type === ty)) p.items[p.items.length - 1].eq = true;
       trimItems(s, p); log(s, `${p.name} compra ${ITEMS[id].name} per ${cost} PX.`, p.id);
       for (const o of pd.options) if (o !== id) s.decks.itemsD.push(o);
     } else for (const o of pd.options) s.decks.itemsD.push(o);
@@ -783,37 +850,35 @@ function shop(s, p, room, a) {
   if (a.what === 'heal') { if (p.px < 1) return 'PX insufficienti.'; p.px--; heal(p, 2); log(s, `${p.name} si cura dal Mercante.`, p.id); }
   else if (a.what === 'oss') { if (p.px < 1) return 'PX insufficienti.'; p.px--; p.oss = Math.min(6, p.oss + 2); log(s, `${p.name} compra Ossigeno.`, p.id); }
   else if (a.what === 'item') {
-    const opts = []; for (let i = 0; i < 2; i++) { const id = drawFrom(s, 'items', 'itemsD'); if (id === 'esca') { s.decks.itemsD.push(id); i--; continue; } opts.push(id); }
+    const opts = []; for (let i = 0; i < 6 && opts.length < 2; i++) { const id = drawFrom(s, 'items', 'itemsD'); if (!id) break; if (id === 'esca') { s.decks.itemsD.push(id); continue; } opts.push(id); }
     p.pending = { type: 'shopItem', options: opts };
   } else if (a.what === 'sell') { const it = p.items[a.idx]; if (!it) return; removeItem(s, p, it); gainPx(s, p, 1); log(s, `${p.name} vende ${ITEMS[it.id].name}.`, p.id); }
 }
 
 function equip(s, p, idx) {
   const it = p.items[idx]; if (!it) return;
-  const t = ITEMS[it.id].type; if (!['arma', 'corazza', 'artefatto'].includes(t)) return 'Non si equipaggia.';
-  const room = roomOf(s, p); const combat = room && (s.phase === 'boss' || room.inCombat);
-  if (combat) { if (room.actions <= 0) return 'Azioni finite.'; room.actions--; }
-  for (const x of p.items) if (x.eq && ITEMS[x.id].type === t) x.eq = false;
+  const ty = ITEMS[it.id].type; if (!['arma', 'corazza', 'artefatto'].includes(ty)) return 'Non si equipaggia.';
+  for (const x of p.items) if (x.eq && ITEMS[x.id].type === ty) x.eq = false;
   it.eq = true; trimItems(s, p);
   log(s, `${p.name} equipaggia ${ITEMS[it.id].name}.`, p.id);
 }
 
-// ---------- abilità ----------
+// ---------- abilità (1 per turno, costano 1 Ossigeno, non costano Velocità né Attacco) ----------
 function ability(s, p, room, id, a) {
   const from = room.heroPos[p.id];
   const enemies = () => [...room.enemies];
+  const st = heroStats(s, p, room);
   switch (id) {
     case 'zampata': {
       const t = enemies().filter((e) => dist(e.pos, from) <= 1); if (!t.length) return 'Nessun nemico adiacente.';
-      log(s, `${p.name} usa Zampata!`, p.id); for (const e of t) if (room.enemies.includes(e)) heroAttack(s, room, p, e); return;
+      log(s, `${p.name} usa Zampata!`, p.id); for (const e of t.sort((x, y) => x.pv - y.pv).slice(0, 2)) hit(s, room, p, e); return;
     }
     case 'terremoto': {
-      const t = enemies().filter((e) => dist(e.pos, from) <= 2); if (!t.length) return 'Nessun nemico entro 2.';
+      const t = enemies().filter((e) => dist(e.pos, from) <= 2); if (!t.length) return 'Nessun nemico entro 2 caselle.';
       log(s, `${p.name} scatena il Terremoto!`, p.id);
       for (const e of t) {
-        if (!room.enemies.includes(e)) continue;
-        const r = heroAttack(s, room, p, e);
-        if (r.hit && !r.killed && !e.boss && !ENEMIES[e.type].immovable) { const np = [e.pos[0] + Math.sign(e.pos[0] - from[0]), e.pos[1] + Math.sign(e.pos[1] - from[1])]; if (freeCell(room, np)) e.pos = np; }
+        const r = hit(s, room, p, e);
+        if (!r.killed && room.enemies.includes(e) && !e.boss && !ENEMIES[e.type].immovable) { const np = [e.pos[0] + Math.sign(e.pos[0] - from[0]), e.pos[1] + Math.sign(e.pos[1] - from[1])]; if (freeCell(room, np)) e.pos = np; }
       }
       return;
     }
@@ -823,58 +888,59 @@ function ability(s, p, room, id, a) {
       const len = Math.max(Math.abs(dx), Math.abs(dy)); const max = p.evo ? 5 : 4;
       if (!len || len > max || (dx && dy && Math.abs(dx) !== Math.abs(dy))) return `Linea retta fino a ${max} caselle.`;
       if (!freeCell(room, to)) return 'La casella d\'arrivo deve essere libera.';
-      const sx = Math.sign(dx), sy = Math.sign(dy); const hit = [];
+      const sx = Math.sign(dx), sy = Math.sign(dy); const passed = [];
       for (let i = 1; i < len; i++) {
         const c = [from[0] + sx * i, from[1] + sy * i];
         if (blockedTerrain(room, c)) return 'Un ostacolo blocca la Carica.';
-        const f = figureAt(room, c); if (f && f.kind === 'enemy') hit.push(f.e);
+        const f = figureAt(room, c); if (f && f.kind === 'enemy') passed.push(f.e);
       }
       log(s, `${p.name} carica!`, p.id);
       room.heroPos[p.id] = to; let kills = 0;
-      for (const e of hit) { const r = heroAttack(s, room, p, e, { danBonus: p.evo ? 1 : 0 }); if (r.killed) kills++; else if (r.hit && p.evo) e.skip = true; }
+      for (const e of passed) { const r = hit(s, room, p, e, p.evo ? 2 : 1); if (r.killed) kills++; else if (p.evo && room.enemies.includes(e)) e.skip = true; }
       if (kills >= 2) spark(s, p, 'doppio abbattimento');
       enterCell(s, p, room, to); return;
     }
     case 'inganno': case 'illusione': {
       const [c1, c2] = a.cells || []; if (!c1 || !c2) return 'Scegli due figure.';
       const f1 = figureAt(room, c1), f2 = figureAt(room, c2); if (!f1 || !f2 || eq(c1, c2)) return 'Servono due figure.';
-      if (id === 'inganno' && (dist(c1, from) > 3 || dist(c2, from) > 3)) return 'Entro distanza 3.';
+      if (id === 'inganno' && (dist(c1, from) > 3 || dist(c2, from) > 3)) return 'Entro 3 caselle.';
       for (const f of [f1, f2]) if (f.kind === 'enemy' && (f.e.boss || ENEMIES[f.e.type].immovable)) return 'Questa figura non si può spostare.';
       const setPos = (f, c) => { if (f.kind === 'hero') room.heroPos[f.id] = c; else if (f.kind === 'enemy') f.e.pos = c; else f.d.pos = c; };
       setPos(f1, c2); setPos(f2, c1);
       log(s, `${p.name}: ${id === 'inganno' ? 'Inganno' : 'Illusione'}! Due figure si scambiano di posto.`, p.id);
-      if (id === 'illusione') { const me = room.heroPos[p.id]; const t = room.enemies.filter((e) => dist(e.pos, me) <= 1).sort((x, y) => x.pv - y.pv)[0]; if (t) heroAttack(s, room, p, t); }
+      if (id === 'illusione') { const me = room.heroPos[p.id]; const t = room.enemies.filter((e) => dist(e.pos, me) <= 1).sort((x, y) => x.pv - y.pv)[0]; if (t) hit(s, room, p, t); }
       return;
     }
     case 'mira': {
-      const e = room.enemies.find((x) => x.uid === a.target); const st = heroStats(s, p, room);
-      if (!e || dist(from, e.pos) > st.gitt || !los(room, from, e.pos)) return 'Bersaglio non valido.';
-      log(s, `${p.name} prende la mira…`, p.id); heroAttack(s, room, p, e, { fixedSix: true, source: dist(from, e.pos) >= 4 ? 'ranged' : null }); return;
+      const e = room.enemies.find((x) => x.uid === a.target);
+      if (!e || rng(from, e.pos) > st.gitt || !los(room, from, e.pos)) return 'Bersaglio non valido.';
+      log(s, `${p.name} prende la mira…`, p.id); hit(s, room, p, e, 1, rng(from, e.pos) >= 6 ? 'ranged' : null); return;
     }
     case 'perforante': {
-      const e = room.enemies.find((x) => x.uid === a.target); const st = heroStats(s, p, room);
-      if (!e || dist(from, e.pos) > st.gitt) return 'Bersaglio non valido.';
+      const e = room.enemies.find((x) => x.uid === a.target);
+      if (!e || rng(from, e.pos) > st.gitt) return 'Bersaglio non valido.';
       const dx = e.pos[0] - from[0], dy = e.pos[1] - from[1]; const line = [];
-      for (let i = 1; i <= 40; i++) { const t = i / 8; const c = [Math.round(from[0] + dx * t), Math.round(from[1] + dy * t)]; if (!inGrid(c)) break; if (!line.some((x) => eq(x, c))) line.push(c); }
-      const victims = room.enemies.filter((x) => line.some((c) => eq(c, x.pos)));
+      for (let i = 1; i <= 40; i++) { const tt = i / 8; const c = [Math.round(from[0] + dx * tt), Math.round(from[1] + dy * tt)]; if (!inGrid(c)) break; if (!line.some((x) => eq(x, c))) line.push(c); }
+      const victims = room.enemies.filter((x) => line.some((c) => eq(c, x.pos)) && rng(from, x.pos) <= st.gitt);
       log(s, `${p.name}: Colpo perforante!`, p.id);
-      for (const v of victims) if (room.enemies.includes(v)) heroAttack(s, room, p, v, { fixedSix: true, source: dist(from, v.pos) >= 4 ? 'ranged' : null });
+      for (const v of victims) hit(s, room, p, v, 1, rng(from, v.pos) >= 6 ? 'ranged' : null);
       return;
     }
     case 'tempesta': {
       const e = room.enemies.find((x) => x.uid === a.target);
-      if (!e || dist(from, e.pos) > 3 || !los(room, from, e.pos)) return 'Scegli un nemico entro 3 in vista.';
-      const t = room.enemies.filter((x) => x === e || dist(x.pos, e.pos) <= 1); let hits = 0;
+      if (!e || rng(from, e.pos) > st.gitt || !los(room, from, e.pos)) return 'Scegli un nemico in gittata e in vista.';
+      const t = room.enemies.filter((x) => x === e || dist(x.pos, e.pos) <= 1);
       log(s, `${p.name} evoca la Tempesta d'Etere!`, p.id);
-      for (const x of t) if (room.enemies.includes(x)) { if (heroAttack(s, room, p, x).hit) hits++; }
-      if (hits >= 2) spark(s, p, 'tempesta'); return;
+      for (const x of t) hit(s, room, p, x);
+      if (t.length >= 2) spark(s, p, 'tempesta'); return;
     }
     case 'supernova': {
-      const t = enemies().filter((e) => dist(e.pos, from) <= 2); if (!t.length) return 'Nessun nemico entro 2.';
-      log(s, `${p.name}: Supernova!`, p.id); for (const e of t) if (room.enemies.includes(e)) heroAttack(s, room, p, e); return;
+      const t = enemies().filter((e) => dist(e.pos, from) <= 2); if (!t.length) return 'Nessun nemico entro 2 caselle.';
+      log(s, `${p.name}: Supernova!`, p.id); for (const e of t) hit(s, room, p, e); return;
     }
     case 'cura': {
       const tgt = findPlayer(s, a.to || p.id); if (!tgt || tgt.ko) return 'Bersaglio non valido.';
+      if (tgt.pv >= pvMax(tgt)) return `${tgt.name} ha già tutti i PV.`;
       const low = tgt.pv <= 2; heal(tgt, 2); log(s, `${p.name} cura ${tgt.name}: +2 PV.`, p.id);
       if (low) spark(s, p, 'cura d\'emergenza'); return;
     }
@@ -886,29 +952,24 @@ function ability(s, p, room, id, a) {
       const c = a.cell; if (!c) return 'Scegli una casella per il drone.';
       const max = p.evo ? 2 : 1; const mine = room.drones.filter((d) => d.owner === p.id);
       if (!freeCell(room, c)) return 'Casella occupata.';
-      let moved;
       if (mine.length < max && dist(c, from) <= 2) {
-        moved = { uid: uidSeq++, owner: p.id, pos: c, hp: p.evo ? 4 : 3, att: p.evo ? 3 : 2, dif: p.evo ? 9 : 8 };
-        room.drones.push(moved); log(s, `${p.name} schiera un drone.`, p.id);
+        room.drones.push({ uid: uidSeq++, owner: p.id, pos: c, hp: p.evo ? 2 : 1 }); log(s, `${p.name} schiera un drone.`, p.id);
       } else {
-        moved = mine.filter((d) => dist(d.pos, c) <= 3).sort((x, y) => dist(x.pos, c) - dist(y.pos, c))[0];
-        if (!moved) return mine.length < max ? 'Schiera il drone entro 2 caselle da te.' : 'Il drone si muove al massimo di 3.';
+        const moved = mine.filter((d) => dist(d.pos, c) <= 3).sort((x, y) => dist(x.pos, c) - dist(y.pos, c))[0];
+        if (!moved) return mine.length < max ? 'Schiera il drone entro 2 caselle da te.' : 'Il drone si sposta al massimo di 3 caselle.';
         moved.pos = c; log(s, `${p.name} sposta il drone.`, p.id);
       }
       for (const d of room.drones.filter((x) => x.owner === p.id)) {
-        const t = room.enemies.filter((e) => dist(e.pos, d.pos) <= 1).sort((x, y) => x.pv - y.pv)[0];
-        if (t) heroAttack(s, room, p, t, { attOverride: d.att, danOverride: 1, noWeapon: true, source: 'drone' });
+        const tg = room.enemies.filter((e) => dist(e.pos, d.pos) <= 1).sort((x, y) => x.pv - y.pv)[0];
+        if (tg) hit(s, room, p, tg, 1, 'drone');
       }
       return;
     }
     case 'razzia': case 'saccheggio': {
-      if (room.perCombat['razzia' + p.id]) return 'Già usata in questo scontro.';
-      room.perCombat['razzia' + p.id] = true; log(s, `${p.name} razzia la stanza.`, p.id); drawItem(s, p);
-      if (id === 'saccheggio') {
-        const st = heroStats(s, p, room);
-        const t = room.enemies.filter((e) => dist(e.pos, from) <= st.gitt && los(room, from, e.pos)).sort((x, y) => x.pv - y.pv)[0];
-        if (t) heroAttack(s, room, p, t);
-      }
+      const tt = room.hs[p.id]; if (!tt || tt.phase !== 'act') return 'Prima assegna i dadi Energia.';
+      tt.att += id === 'saccheggio' ? 3 : 2;
+      log(s, `${p.name}: ${id === 'saccheggio' ? 'Saccheggio' : 'Razzia'}! +${id === 'saccheggio' ? 3 : 2} Attacco.`, p.id);
+      if (!room.perCombat['razzia' + p.id]) { room.perCombat['razzia' + p.id] = true; drawItem(s, p); }
       return;
     }
     default: return 'Abilità sconosciuta.';
@@ -918,10 +979,7 @@ function ability(s, p, room, id, a) {
 // ---------- informazioni per l'interfaccia ----------
 export function attackTargets(s, p) {
   const room = roomOf(s, p); if (!room) return [];
-  const st = heroStats(s, p, room); const from = room.heroPos[p.id];
-  return room.enemies.filter((e) => dist(from, e.pos) <= st.gitt && los(room, from, e.pos, p.hero === 'kiro' && p.evo) && !(e.boss && s.bossId === 'sssyra' && room.phase2 && dist(from, e.pos) > 1)).map((e) => e.uid);
-}
-export function isMyTurn(s, p) {
-  if (s.phase !== 'boss') return true;
-  const alive = s.players.filter((x) => !x.ko); return alive[s.bossRoom.turn % alive.length].id === p.id;
+  const st = heroStats(s, p, room); const from = room.heroPos[p.id]; if (!from) return [];
+  return room.enemies.filter((e) => rng(from, e.pos) <= st.gitt && los(room, from, e.pos, p.hero === 'kiro' && p.evo)
+    && !(e.boss && s.bossId === 'sssyra' && room.phase2 && rng(from, e.pos) > 3)).map((e) => e.uid);
 }
