@@ -1,0 +1,61 @@
+name: Compila APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Installa le dipendenze
+        run: npm install
+
+      - name: Prova il motore di gioco
+        run: N=200 node test/sim.mjs
+
+      - name: Crea il progetto Android
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Compila l'APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Rinomina l'APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk zoonauti.apk
+
+      - name: Salva l'APK tra gli artefatti
+        uses: actions/upload-artifact@v4
+        with:
+          name: zoonauti-apk
+          path: zoonauti.apk
+
+      - name: Pubblica nella Release "ultima-versione"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ultima-versione
+          name: Zoonauti – ultima versione
+          body: APK compilato automaticamente dall'ultimo commit su main. Scaricalo dal telefono e installalo.
+          prerelease: true
+          files: zoonauti.apk
