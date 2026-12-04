@@ -168,3 +168,84 @@ input.code { text-transform: uppercase; letter-spacing: .4em; text-align: center
 .dots { display: flex; gap: 6px; justify-content: center; margin: 12px 0; }
 .dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
 .dots span.on { background: var(--cyan); }
+
+/* ===== stile grafico: fumetto sci-fi (metallo, contorni neri, luci al neon) ===== */
+:root { --ink-line: #05080F; --metal: #3B4558; --metal-hi: #56627A; --space: #0B0F1E; }
+html, body { background: var(--space); }
+body {
+  background:
+    radial-gradient(1200px 600px at 85% 10%, rgba(120, 70, 200, .28), transparent 60%),
+    radial-gradient(900px 500px at 10% 90%, rgba(70, 40, 150, .30), transparent 60%),
+    radial-gradient(1.5px 1.5px at 20% 30%, #fff8, transparent), radial-gradient(1.5px 1.5px at 70% 60%, #fff6, transparent),
+    radial-gradient(1px 1px at 40% 80%, #fff7, transparent), radial-gradient(1px 1px at 85% 25%, #fff9, transparent),
+    radial-gradient(1px 1px at 55% 15%, #fff6, transparent), radial-gradient(1.5px 1.5px at 10% 55%, #fff5, transparent),
+    var(--space);
+  background-attachment: fixed;
+}
+h1, h2, .logo, .hname, .title-sm, .kicker, .btn { font-family: "sans-serif-condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
+h2, .title-sm, .hname { text-shadow: 2px 2px 0 var(--ink-line); }
+.kicker { text-shadow: 0 0 8px rgba(79, 209, 197, .55); }
+
+/* pannelli in metallo con contorno nero */
+.card, .log, .pt, .slot, .item, .pp, .pitem, .modcard, .hero-card, .stat, .chip {
+  border: 2px solid var(--ink-line);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 3px 0 rgba(0,0,0,.45);
+}
+.card, .log, .modcard, .hero-card { background: linear-gradient(180deg, #27324A 0%, #1A2235 100%); }
+.modal { background: linear-gradient(180deg, #1E273B, #121A2A); border: 2px solid var(--ink-line); box-shadow: 0 -6px 30px rgba(0,0,0,.6); }
+
+/* pulsanti come placche metalliche */
+.btn { border: 2px solid var(--ink-line); background: linear-gradient(180deg, var(--metal-hi), var(--metal)); color: #EEF2F7;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 3px 0 var(--ink-line); text-transform: uppercase; letter-spacing: .04em; font-weight: 800; }
+.btn:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 1px 0 var(--ink-line); }
+.btn.primary { background: linear-gradient(180deg, #7FF0E4, #36B3A8); color: #052421; box-shadow: inset 0 1px 0 #fff6, 0 3px 0 var(--ink-line), 0 0 14px rgba(79,209,197,.45); }
+.btn.warn { background: linear-gradient(180deg, #FFC46B, #E08A21); color: #2a1904; }
+.btn.active { outline: 3px solid var(--cyan); outline-offset: 0; }
+
+/* home con la mappa della stazione */
+.home { position: relative; }
+.home-art { position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: 0; transition: opacity .6s;
+  background: linear-gradient(180deg, rgba(11,15,30,.55), rgba(11,15,30,.92) 65%), url(../zoonauti-sfondo.webp) center top / cover no-repeat; }
+body.art .home-art { opacity: 1; }
+.logo { font-size: 54px; font-weight: 900; letter-spacing: .08em; color: #7FF0E4;
+  text-shadow: 3px 3px 0 var(--ink-line), -2px -2px 0 var(--ink-line), 2px -2px 0 var(--ink-line), -2px 2px 0 var(--ink-line), 0 0 24px rgba(79,209,197,.65); }
+.tag { color: #CFD8E6; text-shadow: 1px 1px 0 var(--ink-line); }
+
+/* ritratti degli eroi */
+.portrait { width: 100%; aspect-ratio: 300 / 380; border-radius: 10px; border: 2px solid var(--ink-line);
+  box-shadow: inset 0 0 0 2px var(--hc, #4FD1C5), 0 3px 0 rgba(0,0,0,.5); background-color: #111827; }
+.portrait.big { width: 62%; margin: 0 auto 10px; }
+.hero-card { padding: 8px 8px 10px; }
+.hero-card.sel { box-shadow: 0 0 0 3px var(--cyan), 0 0 18px rgba(79,209,197,.45); }
+
+/* griglia: pavimento in metallo con fughe ciano */
+.board { gap: 2px; padding: 8px; background: #57D5E6; border: 4px solid #4A556B; border-radius: 18px;
+  box-shadow: 0 0 0 3px var(--ink-line), inset 0 0 0 2px var(--ink-line), 0 0 26px rgba(79,209,197,.35), 0 8px 0 rgba(0,0,0,.5);
+  background-image: linear-gradient(#56cfe0, #3aa7b8); }
+.cell { border-radius: 2px; background-color: #3A4458; box-shadow: inset 0 0 0 1px rgba(5,8,15,.55); }
+.cell.entry { box-shadow: inset 0 -4px 0 #7FF0E4, inset 0 0 0 1px rgba(5,8,15,.55); }
+.cell.hl { outline: 3px solid #7FF0E4; outline-offset: -3px; box-shadow: inset 0 0 16px rgba(127,240,228,.75); }
+.cell.hlr { outline: 3px solid #FF5A5F; outline-offset: -3px; box-shadow: inset 0 0 16px rgba(255,90,95,.8); }
+.cell.hla { outline: 3px solid #FFB347; outline-offset: -3px; box-shadow: inset 0 0 16px rgba(255,179,71,.8); }
+body.art .cell.X, body.art .cell.W, body.art .cell.V, body.art .cell.D { background-color: transparent; }
+.cell svg.obj { filter: drop-shadow(2px 2px 0 var(--ink-line)); }
+
+/* pedine con contorno da fumetto */
+.fig { border: 3px solid var(--ink-line); box-shadow: 0 0 0 2px #E6EDF5, 0 3px 0 rgba(0,0,0,.6); }
+.fig.hero.face { box-shadow: 0 0 0 3px var(--hc, #4FD1C5), 0 3px 0 rgba(0,0,0,.6); }
+.fig.me { box-shadow: 0 0 0 3px #7FF0E4, 0 0 14px rgba(127,240,228,.8); }
+.fig.boss { border-color: var(--ink-line); box-shadow: 0 0 0 3px var(--ambra), 0 0 16px rgba(242,165,65,.7); }
+.fig .lbl { text-shadow: 1px 1px 0 var(--ink-line); font-weight: 900; }
+.fig .pv { border: 2px solid var(--ink-line); font-weight: 900; }
+.fig.atk { box-shadow: 0 0 0 4px var(--rosso), 0 0 18px rgba(229,72,77,.9); }
+
+.modcard { border-color: var(--ink-line); }
+.modcard .mini { gap: 1px; background: #3aa7b8; padding: 2px; border-radius: 6px; border: 2px solid var(--ink-line); }
+.modcard .mini div { border-radius: 1px; background-color: #3A4458; }
+.enemyturn { border: 2px solid var(--ink-line); box-shadow: 0 0 0 2px var(--rosso), 0 0 20px rgba(229,72,77,.45); background: linear-gradient(180deg, #4A1C26, #2B1118); }
+.lg-cell { border: 2px solid var(--ink-line); }
+.home > :not(.home-art) { position: relative; z-index: 1; }
+.board { grid-template-rows: repeat(5, minmax(0, 1fr)); grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.cell { min-height: 0; min-width: 0; }
+.fig { height: auto; aspect-ratio: 1; }
+.fig.drone { height: auto; }
