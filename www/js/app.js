@@ -40,15 +40,15 @@ const ICON = {
 };
 const svg = (sym, cls = 'obj') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[sym] || ''}</svg>`;
 // ---------- arte (atlante: ritratti, volti, texture delle caselle) ----------
-const ART = { url: 'zoonauti-arte.webp', W: 1800, H: 508 };
-const ART_IDX = { ursa: 0, rakka: 1, vex: 2, kiro: 3, strix: 4, pell: 5 };
+const ART = { url: 'zoonauti-arte.webp', W: 2400, H: 508 };
+const ART_IDX = { ursa: 0, rakka: 1, vex: 2, kiro: 3, strix: 4, pell: 5, gekk: 6, brann: 7 };
 const TILE = { floor: [0, 1, 2], X: 3, D: 4, W: 5, V: 6 };
 function spr(x, y, w, h) {
   return `background-image:url(${ART.url});background-size:${(ART.W / w) * 100}% ${(ART.H / h) * 100}%;background-position:${(x / (ART.W - w)) * 100}% ${(y / (ART.H - h)) * 100}%;`;
 }
 const portraitStyle = (hero) => spr(ART_IDX[hero] * 300, 0, 300, 380);
 const faceStyle = (hero) => spr(ART_IDX[hero] * 128, 380, 128, 128);
-const tileStyle = (j) => spr(768 + j * 128, 380, 128, 128);
+const tileStyle = (j) => spr(1024 + j * 128, 380, 128, 128);
 const hasArt = (hero) => S.art && ART_IDX[hero] != null;
 function cellTile(terr, c, r) {
   if (!S.art) return '';
