@@ -55,7 +55,36 @@ function cellTile(terr, c, r) {
   if (terr && TILE[terr] != null) return tileStyle(TILE[terr]);
   return tileStyle((c * 7 + r * 13) % 5 === 0 ? TILE.floor[2] : TILE.floor[0]);
 }
-(() => { const img = new Image(); img.onload = () => { S.art = true; document.body.classList.add('art'); render(); }; img.src = ART.url; })();
+// Se l'atlante non c'è, lo costruisce al volo dalle due tavole originali (eroi e mappa) caricate in www/.
+const SHEETS = { heroes: ['eroi.jpg', '1000197724.jpg'], map: ['mappa.jpg', '1000197721.jpg'] };
+// coordinate sulle tavole a 1932 px di larghezza
+const CUT_PORTRAIT = [[30, 150, 480], [510, 150, 960], [978, 150, 1420], [1445, 150, 1905], [30, 1110, 500], [525, 1110, 960], [980, 1110, 1420], [1445, 1110, 1905]];
+const CUT_FACE = [[240, 150, 410, 320], [620, 190, 840, 410], [1150, 160, 1320, 330], [1600, 200, 1780, 380], [200, 1130, 380, 1310], [760, 1220, 940, 1400], [1065, 1140, 1265, 1340], [1560, 1160, 1760, 1360]];
+const CUT_TILE = [[874, 972, 963, 1061], [874, 972, 963, 1061], [970, 1555, 1059, 1644], [1190, 1340, 1270, 1420], [785, 785, 865, 865], [500, 1260, 640, 1400], [874, 972, 963, 1061]];
+const loadImg = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+async function firstImg(list) { for (const n of list) { try { return await loadImg(n); } catch (e) { /* prova il prossimo nome */ } } return null; }
+async function buildArt() {
+  const [h, m] = await Promise.all([firstImg(SHEETS.heroes), firstImg(SHEETS.map)]);
+  if (!h || !m) return null;
+  const c = document.createElement('canvas'); c.width = ART.W; c.height = ART.H;
+  const g = c.getContext('2d'); g.fillStyle = '#0E1626'; g.fillRect(0, 0, c.width, c.height);
+  const kh = h.naturalWidth / 1932, km = m.naturalWidth / 1932;
+  const cut = (img, k, b, dx, dy, dw, dh) => g.drawImage(img, b[0] * k, b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k, dx, dy, dw, dh);
+  CUT_PORTRAIT.forEach(([x0, y0, x1], i) => cut(h, kh, [x0, y0, x1, y0 + ((x1 - x0) * 380) / 300], i * 300, 0, 300, 380));
+  CUT_FACE.forEach((b, i) => cut(h, kh, b, i * 128, 380, 128, 128));
+  CUT_TILE.forEach((b, j) => cut(m, km, b, 1024 + j * 128, 380, 128, 128));
+  g.fillStyle = 'rgba(60,200,110,.35)'; g.fillRect(1024 + 6 * 128, 380, 128, 128);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88));
+  return blob ? { atlas: URL.createObjectURL(blob), map: m.src } : null;
+}
+(async () => {
+  let ok = await loadImg(ART.url).then(() => true, () => false);
+  if (!ok) {
+    const b = await buildArt().catch(() => null);
+    if (b) { ART.url = b.atlas; document.documentElement.style.setProperty('--sfondo', `url("${b.map}")`); ok = true; }
+  }
+  if (ok) { S.art = true; document.body.classList.add('art'); render(); }
+})();
 
 const ENEMY_COLOR = { R: '#E5484D', N: '#1b1b1b', G: '#7d8696', O1: '#E5873A', O2: '#E5873A', B: '#C4501F' };
 
