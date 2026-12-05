@@ -252,7 +252,8 @@ function observe() {
   } else if (n.key !== 'none' && n.key !== o.key) fx.add('door');
   if (n.ponte > o.ponte) xp += P.XP_RULES.ponte * (n.ponte - o.ponte);
   if (n.scint > o.scint) { xp += P.XP_RULES.spark * (n.scint - o.scint); fx.add('spark'); }
-  if (n.evo && !o.evo) { xp += P.XP_RULES.evolve; fx.add('evolve'); }
+  if (n.evo && !o.evo) { xp += P.XP_RULES.evolve; fx.add('evolve'); S.ui.modal = 'evolved'; setTimeout(render, 30); }
+  if (n.scint >= 4 && o.scint < 4 && !n.evo) setTimeout(() => toast('4 Scintille! Tocca «Evolvi ora» per trasformarti.'), 600);
   if (n.px > o.px) fx.add('coin');
   if (n.items > o.items) fx.add('item');
   if (n.pv > o.pv) fx.add('heal');
@@ -390,24 +391,176 @@ function chips(p) {
   const st = S.state;
   return `<span class="chip pv">♥ ${p.pv}/${E.pvMax(p)}</span><span class="chip px">PX ${p.px}</span><span class="chip ox">O₂ ${p.oss}</span>${p.evo ? '<span class="chip sc">EVOLUTO</span>' : `<span class="chip sc">✦ ${p.scint}/4</span>`}<span class="chip">Soccorsi ${st.soccorsi}</span>`;
 }
+// ---------- icone dell'interfaccia di gioco ----------
+const UI = {
+  heart: '<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.5-9.2C1 8.1 3.4 4.5 7 4.5c2.1 0 3.6 1.2 5 3 1.4-1.8 2.9-3 5-3 3.6 0 6 3.6 4.5 7.3C19.5 16.4 12 21 12 21z" fill="#FF5A6A" stroke="#0B0F1A" stroke-width="1.6"/></svg>',
+  o2: '<svg viewBox="0 0 24 24"><rect x="7" y="5" width="10" height="17" rx="5" fill="#E6F7FF" stroke="#0B0F1A" stroke-width="1.6"/><rect x="9.5" y="1.5" width="5" height="4" rx="1" fill="#4FD1C5" stroke="#0B0F1A" stroke-width="1.2"/><rect x="7.8" y="11" width="8.4" height="3.4" fill="#4FD1C5"/></svg>',
+  gem: '<svg viewBox="0 0 24 24"><path d="M12 21L2.5 9 7 3.5h10L21.5 9z" fill="#B794F6" stroke="#0B0F1A" stroke-width="1.6" stroke-linejoin="round"/><path d="M2.5 9h19M9 3.5L7.5 9 12 21l4.5-12L15 3.5" fill="none" stroke="#0B0F1A" stroke-width="1"/><path d="M7 3.5L2.5 9h5z" fill="#E0CCFF"/></svg>',
+  sos: '<svg viewBox="0 0 24 24"><rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="#3FB58A" stroke="#0B0F1A" stroke-width="1.6"/><path d="M12 7v10M7 12h10" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/></svg>',
+  att: '<svg viewBox="0 0 24 24"><path d="M21 2.5l-.6 4.2L10.3 16.8 7.2 13.7 17.3 3.6z" fill="#E6EDF5" stroke="#0B0F1A" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 12.5l6.5 6.5" stroke="#F2A541" stroke-width="2.8" stroke-linecap="round"/><path d="M7.6 16.4L3 21" stroke="#8A5A2B" stroke-width="3" stroke-linecap="round"/></svg>',
+  dif: '<svg viewBox="0 0 24 24"><path d="M12 2l8.5 3.2v6.3c0 5.2-3.7 8.9-8.5 10.5C7.2 20.4 3.5 16.7 3.5 11.5V5.2z" fill="#6E93D6" stroke="#0B0F1A" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 5v14c3.3-1.4 5.5-4.2 5.5-7.8V7.2z" fill="#A9C2F0"/></svg>',
+  vel: '<svg viewBox="0 0 24 24"><path d="M4 5.5l6.5 6.5L4 18.5M12 5.5l6.5 6.5-6.5 6.5" fill="none" stroke="#0B0F1A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 5.5l6.5 6.5L4 18.5M12 5.5l6.5 6.5-6.5 6.5" fill="none" stroke="#7FF0E4" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  gitt: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="#0B0F1A" stroke-width="4"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="#FFB347" stroke-width="2"/><circle cx="12" cy="12" r="2.6" fill="#FFB347" stroke="#0B0F1A" stroke-width="1.2"/><path d="M12 1v5M12 18v5M1 12h5M18 12h5" stroke="#0B0F1A" stroke-width="2.2"/></svg>',
+  key: '<svg viewBox="0 0 24 24"><circle cx="7.5" cy="12" r="5" fill="#F2C94C" stroke="#0B0F1A" stroke-width="1.6"/><circle cx="7.5" cy="12" r="1.8" fill="#0B0F1A"/><path d="M12 10.5h10v3h-2v3h-3v-3h-5z" fill="#F2C94C" stroke="#0B0F1A" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+  bag: '<svg viewBox="0 0 24 24"><path d="M8.5 6V4.5a3.5 3.5 0 0 1 7 0V6" fill="none" stroke="#0B0F1A" stroke-width="2"/><rect x="4" y="6" width="16" height="16" rx="5" fill="#B5703A" stroke="#0B0F1A" stroke-width="1.6"/><path d="M4 12.5h16" stroke="#0B0F1A" stroke-width="1.4"/><rect x="9.5" y="11" width="5" height="4" rx="1" fill="#F2C94C" stroke="#0B0F1A" stroke-width="1.2"/></svg>',
+  spark: '<svg viewBox="0 0 24 24"><path d="M12 1.5l2.7 7.8L22.5 12l-7.8 2.7L12 22.5l-2.7-7.8L1.5 12l7.8-2.7z" fill="#C9A7FF" stroke="#0B0F1A" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 6l1.2 4.8L18 12l-4.8 1.2L12 18" fill="#F4EAFF"/></svg>',
+  menu: '<svg viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h16M4 17.5h16" stroke="#EEF2F7" stroke-width="2.6" stroke-linecap="round"/></svg>',
+  lift: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="#3A4458" stroke="#0B0F1A" stroke-width="1.6"/><path d="M12 6l4.5 5h-3v7h-3v-7h-3z" fill="#7FF0E4" stroke="#0B0F1A" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+  flask: '<svg viewBox="0 0 24 24"><path d="M9 2.5h6M10 2.5v6L4.5 18.5a2.2 2.2 0 0 0 2 3.2h11a2.2 2.2 0 0 0 2-3.2L14 8.5v-6" fill="#E6F7FF" stroke="#0B0F1A" stroke-width="1.6" stroke-linejoin="round"/><path d="M6.6 15h10.8l2.1 3.9a1.4 1.4 0 0 1-1.3 2H5.8a1.4 1.4 0 0 1-1.3-2z" fill="#5FD0A8"/></svg>',
+};
+const ic = (k) => `<i class="gi">${UI[k] || ''}</i>`;
+const INFO = {
+  pv: 'Punti Vita: se scendi a 0 la squadra usa un Soccorso per rialzarti.',
+  oss: 'Ossigeno: ogni stanza ne costa 1. A 0 perdi PV invece di Ossigeno.',
+  px: 'PX: gemme da spendere dal Pangolino mercante.',
+  sos: 'Soccorsi della squadra: ti rialzano quando vai KO. Senza Soccorsi, al KO la missione fallisce.',
+};
+const TYPE_ICON = { arma: 'att', corazza: 'dif', artefatto: 'spark', consumabile: 'flask', chiave: 'key' };
+const hpBar = (pv, max) => `<span class="hpbar"><i style="width:${Math.max(0, Math.min(100, (pv / max) * 100))}%"></i></span><small>${Math.max(0, pv)}/${max}</small>`;
+
 function viewGame() {
   const st = S.state; const me = myPlayer();
   if (!me) return '<div class="center muted">Caricamento…</div>';
   if ((st.phase === 'won' || st.phase === 'lost') && !S.anim) return viewEnd();
-  const ponte = st.bossRoom ? 'Ponte di comando' : 'Ponte ' + ['', 'I', 'II', 'III'][Math.min(3, st.ponte)];
-  let main = '';
-  if (st.bossRoom) main = viewRoom(me);
-  else if (me.stage === 'choose') main = viewChoose(me);
-  else if (me.stage === 'room') main = viewRoom(me);
-  else main = viewWait(me);
-  return `<div class="topbar">
-      <div data-act="sheet" style="cursor:pointer"><div class="title-sm">${E.heroName(me)}</div><div class="sub">${ponte}${st.phase === 'explore' ? ' · Modulo ' + Math.min(me.done + 1, 3) + '/3' : ''}</div></div>
-      <div class="hud">${chips(me)}<button class="chip help" data-act="legend" aria-label="Legenda">?</button><button class="chip help" data-act="menu" aria-label="Menu">≡</button></div>
+  let body;
+  if (st.bossRoom || me.stage === 'room') body = viewRoom(me);
+  else if (me.stage === 'choose') body = `<div class="g-main">${viewChoose(me)}</div>`;
+  else body = `<div class="g-main">${viewWait(me)}</div>`;
+  const keepModal = ['menu', 'settings', 'rules', 'legend', 'sheet', 'foe', 'sparks', 'log', 'evolved'].includes(S.ui.modal);
+  return `<div class="g">${gameHud(me)}${body}</div>${S.anim && !keepModal ? '' : viewModal(me)}`;
+}
+function gameHud(me) {
+  const st = S.state; const h = HEROES[me.hero]; const cos = cosOf(me.id);
+  const where = st.bossRoom ? 'Ponte di comando · scontro finale' : `Ponte ${['', 'I', 'II', 'III'][Math.min(3, st.ponte)]} · Stanza ${Math.min(me.done + 1, 3)} di 3`;
+  const ava = hasArt(me.hero) ? `<span class="g-ava" style="${faceStyle(me.hero)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : `<span class="g-ava" style="background:${h.color}">${h.name[0]}</span>`;
+  const keys = me.items.filter((x) => x.id === 'chiave').length;
+  const n = me.items.length;
+  const ready = !me.evo && me.scint >= 4;
+  const pips = [0, 1, 2, 3].map((i) => `<span class="pip ${i < me.scint ? 'on' : ''}"></span>`).join('');
+  const evo = me.evo
+    ? `<button class="g-evo done" data-act="sparks">${ic('spark')}<span><b>Evoluto</b><small>${esc(E.heroName(me))}</small></span></button>`
+    : ready
+      ? `<button class="g-evo ready" data-act="evolve">${ic('spark')}<span><b>EVOLVI ORA!</b><small>Tocca per trasformarti</small></span></button>`
+      : `<button class="g-evo" data-act="sparks"><span class="pips">${pips}</span><span><b>Scintille ${me.scint}/4</b><small>A 4 ti evolvi · info</small></span></button>`;
+  return `<header class="g-hud">
+      <button class="g-hero" data-act="sheet">${ava}<span class="g-id"><b>${esc(E.heroName(me))}</b><small>${where}</small></span></button>
+      <button class="g-ico" data-act="menu" aria-label="Menu">${ic('menu')}</button>
+    </header>
+    <div class="g-res">
+      <button class="g-stat hp" data-act="info" data-k="pv">${ic('heart')}<b>${me.pv}</b><small>/${E.pvMax(me)} PV</small></button>
+      <button class="g-stat" data-act="info" data-k="oss">${ic('o2')}<b>${me.oss}</b><small>O₂</small></button>
+      <button class="g-stat" data-act="info" data-k="px">${ic('gem')}<b>${me.px}</b><small>PX</small></button>
+      <button class="g-stat" data-act="info" data-k="sos">${ic('sos')}<b>${st.soccorsi}</b><small>Socc.</small></button>
     </div>
-    ${main}
-    ${viewParty()}
-    <div class="log" id="log">${st.log.slice(-40).map((l) => `<div class="${l.pid === S.myId ? 'mine' : ''}">${esc(l.t)}</div>`).join('')}</div>
-    ${S.anim && !['menu', 'settings', 'rules', 'legend', 'sheet'].includes(S.ui.modal) ? '' : viewModal(me)}`;
+    <div class="g-sub">${evo}<button class="g-bag" data-act="bag">${ic('bag')}<span><b>Zaino</b><small>${n ? n + (n === 1 ? ' oggetto' : ' oggetti') : 'vuoto'}</small></span>${keys ? `<span class="g-badge">${ic('key')}${keys}</span>` : ''}</button></div>
+    ${partyStrip()}`;
+}
+function partyStrip() {
+  const st = S.state; if (st.players.length < 2) return '';
+  const others = st.players.filter((p) => p.id !== S.myId).map((p) => {
+    const cos = cosOf(p.id);
+    const ava = hasArt(p.hero) ? `<span class="g-ava sm" style="${faceStyle(p.hero)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : `<span class="g-ava sm" style="background:${HEROES[p.hero].color}">${HEROES[p.hero].name[0]}</span>`;
+    const where = st.phase === 'boss' ? 'boss' : p.stage === 'room' ? (p.room && p.room.inCombat ? 'combatte' : 'esplora') : p.stage === 'choose' ? 'sceglie' : 'ascensore';
+    return `<span class="g-mate">${ava}<b>${esc(p.name)}</b><small>♥${p.pv} · ${where}</small></span>`;
+  }).join('');
+  return `<div class="g-party">${S.mode === 'host' ? `<span class="g-mate code">Codice <b>${esc(S.code)}</b></span>` : ''}${others}</div>`;
+}
+
+function viewRoom(me) {
+  const st = S.state; const room = st.bossRoom || E.roomOf(st, me);
+  if (!room) return '';
+  const combat = E.inCombat(st, room) || !!S.anim;
+  const hl = highlights(me, room);
+  let cells = '';
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
+    const k = c + ',' + r; const terr = room.terrain[k] || ''; const obj = room.objects[k];
+    const fig = figureHtml(room, [c, r]);
+    cells += `<div class="cell ${terr} ${r === 4 ? 'entry' : ''} ${hl[k] || ''}" style="${cellTile(terr, c, r)}" data-act="cell" data-c="${c}" data-r="${r}">${fig || (obj ? (obj === 'K' ? `<i class="gi cellkey">${UI.key}</i>` : svg(obj)) : (terr === 'X' && !S.art ? svg('X') : ''))}</div>`;
+  }
+  const last = st.log[st.log.length - 1];
+  const boardBg = P.equipped('board').color;
+  return `<div class="g-roomline"><b>${esc(room.name)}</b><span>${combat ? (st.phase === 'boss' ? 'Round ' + room.round : 'Turno ' + room.round) : 'Stanza libera'}</span><button class="g-mini" data-act="legend" aria-label="Legenda">?</button></div>
+    <div class="g-boardbox"><div class="board" style="${boardBg ? 'background:' + boardBg : ''}">${cells}</div></div>
+    <button class="g-ticker" data-act="log">${last ? esc(last.t) : ''}</button>
+    ${combat ? foeStrip(me, room) : ''}
+    <section class="g-dock">${dockPanel(me, room, combat)}</section>`;
+}
+function foeStrip(me, room) {
+  const st = S.state; const t = room.hs && room.hs[me.id];
+  const can = !S.anim && t && t.phase === 'act' && E.isMyTurn(st, me) && !me.pending ? E.attackTargets(st, me) : [];
+  const list = room.enemies.filter((e) => !enemyHidden(e));
+  if (!list.length) return '';
+  const short = (e, d) => (e.boss ? d.name.split(',')[0].replace(/^(La|Il) /, '') : d.name.split(' ')[0]);
+  return `<div class="g-foes ${list.length === 3 ? 'three' : list.length > 3 ? 'many' : ''}">${list.map((e) => {
+    const es = E.enemyStats(st, room, e); const d = e.boss ? BOSSES[e.bossId] : ENEMIES[e.type];
+    const hit = can.includes(e.uid) && t.att >= E.attackCost(st, me, room, e);
+    return `<button class="g-foe ${hit ? 'hit' : ''} ${e.boss ? 'boss' : ''}" data-act="foe" data-id="${e.uid}" style="--ec:${ENEMY_COLOR[e.color]}">
+      <span class="g-foe-art">${artSvg(enemyArt(e))}${e.key ? `<span class="g-key">${UI.key}</span>` : ''}</span>
+      <span class="g-foe-info"><b>${esc(short(e, d))}</b><span class="g-foe-hp">${hpBar(e.pv, e.pvMax)}</span>
+      <span class="g-foe-st">${ic('att')}${es.att}${ic('dif')}${es.dif}${ic('gitt')}${es.gitt}${e.skip ? '<em>fermo</em>' : ''}</span></span></button>`;
+  }).join('')}</div>`;
+}
+function dockPanel(me, room, combat) {
+  const st = S.state; const t = room.hs && room.hs[me.id];
+  if (S.anim) return `<div class="g-banner foe">${ic('att')}<span>${esc(S.anim.text)}</span></div>`;
+  if (!combat) return freePanel(me, room);
+  if (st.phase === 'boss' && !E.isMyTurn(st, me)) { const cur = st.players.find((x) => x.id === room.order[room.turn]); return `<div class="g-banner"><span>Turno di <b>${esc(cur.name)}</b>.<br><small>Quando tutti hanno giocato, tocca ai nemici.</small></span></div>`; }
+  if (t && t.phase === 'energy') return energyPanel(me, room, t);
+  if (t) return actPanel(me, room, t);
+  return '';
+}
+function freePanel(me, room) {
+  const ab = E.heroForm(me).ability;
+  const onShop = room.objects[E.K(room.heroPos[me.id] || [9, 9])] === 'M';
+  const sealed = Object.values(room.objects).includes('L');
+  const hasKey = me.items.some((x) => x.id === 'chiave') || me.hero === 'gekk';
+  let hint = 'Stanza libera: tocca una casella per muoverti e raccogliere gli oggetti.';
+  if (sealed) hint = hasKey ? 'Hai la Chiave: entra nello scrigno sigillato per aprirlo (2 Reperti).' : 'Lo scrigno sigillato si apre solo con la Chiave.';
+  const b = [];
+  if (['cura', 'rinascita'].includes(ab.id)) b.push(`<button class="btn" data-act="m-ability">${esc(ab.name)}<small>abilità · 1 O₂</small></button>`);
+  if (onShop) b.push('<button class="btn warn" data-act="shop">Mercante<small>compra e vendi</small></button>');
+  b.push('<button class="btn primary" data-act="exit">Esci dalla stanza<small>prossimo modulo</small></button>');
+  return `<div class="g-hint">${hint}</div><div class="g-actions ${b.length === 3 ? 'three' : b.length === 1 ? 'one' : ''}">${b.join('')}</div>`;
+}
+function energyPanel(me, room, t) {
+  if (S.ui.asgKey !== String(t.rid)) { S.ui.asg = defaultAssign(t.dice); S.ui.asgKey = String(t.rid); S.ui.pickDie = null; }
+  const tot = E.heroTotals(S.state, me, room, S.ui.asg); const base = E.heroStats(S.state, me, room);
+  const slots = ['vel', 'att', 'dif'].map((k, i) => {
+    const die = S.ui.asg[i];
+    return `<button class="g-slot ${S.ui.pickDie === i ? 'sel' : ''}" data-act="slot" data-i="${i}"><span class="g-slot-l">${ic(k)}${STAT_LABEL[k]}</span>${dieSvg(t.dice[die])}<span class="g-slot-t">${base[k]}+${t.dice[die]}${k === 'vel' && t.net ? '−2' : ''} = <b>${tot[k]}</b></span></button>`;
+  }).join('');
+  const extra = [];
+  if (me.hero === 'vex' && t.flips < (me.evo ? 2 : 1)) extra.push(`<button class="btn small" data-act="flip" ${S.ui.pickDie == null ? 'disabled' : ''}>Scaltra: gira il dado</button>`);
+  if (me.hero === 'strix' && (room.perCombat['riav' + me.id] || 0) < (me.evo ? 2 : 1)) extra.push('<button class="btn small" data-act="reroll">Riavvolgere: ritira</button>');
+  if (me.items.some((x) => x.id === 'occhio' && x.eq && !x.ex)) extra.push('<button class="btn small" data-act="reroll-occhio">Occhio del Vuoto</button>');
+  return `<div class="g-dock-h"><b>Assegna l'Energia</b><span>${S.ui.pickDie == null ? 'Tocca due dadi per scambiarli' : 'Ora tocca il dado con cui scambiarlo'}</span></div>
+    <div class="g-slots">${slots}</div>
+    ${extra.length ? `<div class="g-extra">${extra.join('')}</div>` : ''}
+    <button class="btn primary g-go" data-act="assign">Conferma ed entra in azione</button>`;
+}
+function actPanel(me, room, t) {
+  const ab = E.heroForm(me).ability; const mode = S.ui.mode;
+  const left = mode !== 'move'
+    ? '<button class="btn" data-act="m-move">Annulla<small>torna al movimento</small></button>'
+    : `<button class="btn ability ${mode.startsWith('ab') ? 'active' : ''}" data-act="m-ability" ${t.ability ? 'disabled' : ''}>${esc(ab.name)}<small>${t.ability ? 'già usata' : 'abilità · 1 O₂'}</small></button>`;
+  return `<div class="g-points"><span>${ic('vel')}<b>${t.vel}</b><small>Velocità</small></span><span>${ic('att')}<b>${t.att}</b><small>Attacco</small></span><span>${ic('dif')}<b>${t.dif}</b><small>Difesa</small></span></div>
+    <div class="g-hint">${hintText(me, room, t)}</div>
+    <div class="g-actions">${left}<button class="btn warn" data-act="end">Fine turno<small>tocca ai nemici</small></button></div>`;
+}
+function defaultAssign(dice) {
+  // il dado più alto in Attacco, il medio in Difesa, il più basso in Velocità
+  const idx = [0, 1, 2].sort((a, b) => dice[b] - dice[a]);
+  return [idx[2], idx[0], idx[1]];
+}
+function hintText(me, room, t) {
+  const m = S.ui.mode; const id = E.heroForm(me).ability.id;
+  if (m === 'ab-target' || m === 'granata') return 'Tocca il nemico bersaglio (rosso).';
+  if (m === 'ab-cell') return id === 'carica' ? 'Tocca la casella d\'arrivo della Carica, in linea retta.' : 'Tocca la casella del drone.';
+  if (m === 'ab-two') return S.ui.sel.length ? 'Tocca la seconda figura.' : 'Tocca la prima figura da scambiare.';
+  const can = E.attackTargets(S.state, me).map((u) => room.enemies.find((e) => e.uid === u)).filter((e) => t.att >= E.attackCost(S.state, me, room, e));
+  if (can.length) return 'Rosso = colpisci (1 danno per tocco) · Azzurro = muoviti';
+  if (t.vel >= 2) return 'Azzurro = muoviti (2 dritto, 3 in diagonale) · poi Fine turno';
+  return 'Hai finito i punti: tocca Fine turno.';
 }
 function viewEnd() {
   const won = S.state.phase === 'won';
@@ -422,13 +575,6 @@ function viewEnd() {
     <div class="log" style="text-align:left">${S.state.log.slice(-12).map((l) => `<div>${esc(l.t)}</div>`).join('')}</div>
     <div class="row"><button class="btn" data-act="pass" style="flex:1">Vai al Pass</button><button class="btn primary" data-act="home" style="flex:1">Torna al menu</button></div>
   </div>`;
-}
-function viewParty() {
-  if (S.state.players.length < 2) return '';
-  return `<div class="party">${S.mode === 'host' ? `<div class="sub" style="margin-bottom:4px">Codice partita: <b class="partycode-sm">${esc(S.code)}</b></div>` : ''}${S.state.players.filter((p) => p.id !== S.myId).map((p) => {
-    const where = S.state.phase === 'boss' ? 'nello scontro finale' : p.stage === 'room' ? (p.room && p.room.inCombat ? 'combatte: ' : 'esplora: ') + (p.room ? p.room.name : '') : p.stage === 'choose' ? 'sceglie la stanza' : 'all\'Ascensore';
-    return `<div class="pp"><span><b>${esc(p.name)}</b> · ${E.heroName(p)}<br><span class="sub">${esc(cosOf(p.id).title || 'Zoonauta')}</span></span><span class="muted">♥ ${p.pv} · ${where}</span></div>`;
-  }).join('')}</div>`;
 }
 function modMini(m) {
   const cells = [];
@@ -480,7 +626,7 @@ function figureHtml(room, c) {
   if (e) {
     const name = e.boss ? BOSSES[e.bossId].name : ENEMIES[e.type].name;
     const art = enemyArt(e);
-    if (art) return `<div class="fig enemy art ${e.boss ? 'boss' : ''} ${flash['e' + e.uid] ? 'atk' : ''}" style="--ec:${ENEMY_COLOR[e.color]}" title="${esc(name)}">${artSvg(art, 'tok')}<span class="pv">${e.pv}</span></div>`;
+    if (art) return `<div class="fig enemy art ${e.boss ? 'boss' : ''} ${flash['e' + e.uid] ? 'atk' : ''}" style="--ec:${ENEMY_COLOR[e.color]}" title="${esc(name)}">${artSvg(art, 'tok')}${e.key ? `<span class="g-key">${UI.key}</span>` : ''}<span class="pv">${e.pv}</span></div>`;
     return `<div class="fig enemy ${e.boss ? 'boss' : ''} ${flash['e' + e.uid] ? 'atk' : ''}" style="background:${ENEMY_COLOR[e.color]}"><span class="lbl">${esc(name.split(' ')[0].slice(0, 5))}</span><span class="pv">${e.pv}</span></div>`;
   }
   const d = room.drones.find((x) => x.pos[0] === c[0] && x.pos[1] === c[1]);
@@ -516,106 +662,10 @@ function highlights(me, room) {
   } else if (mode === 'ab-two') {
     const id = E.heroForm(me).ability.id;
     for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) { const cell = [c, r]; if (occupied(room, cell) && (id === 'illusione' || E.dist(cell, myPos) <= 3)) hl[E.K(cell)] = S.ui.sel.some((x) => x[0] === c && x[1] === r) ? 'hlr' : 'hla'; }
-  } else if (mode === 'interact') {
-    for (const [k, sym] of Object.entries(room.objects)) { const c = k.split(',').map(Number); if ((sym === 'L' || sym === 'T') && E.dist(c, myPos) <= 1) hl[k] = 'hla'; }
   }
   return hl;
 }
 const occupied = (room, c) => Object.values(room.heroPos).some((p) => p[0] === c[0] && p[1] === c[1]) || room.enemies.some((e) => e.pos[0] === c[0] && e.pos[1] === c[1]) || room.drones.some((d) => d.pos[0] === c[0] && d.pos[1] === c[1]);
-
-function viewRoom(me) {
-  const st = S.state; const room = st.bossRoom || E.roomOf(st, me);
-  if (!room) return '';
-  const combat = E.inCombat(st, room) || !!S.anim;
-  const myTurn = E.isMyTurn(st, me);
-  const hl = highlights(me, room);
-  let cells = '';
-  for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
-    const k = c + ',' + r; const terr = room.terrain[k] || ''; const obj = room.objects[k];
-    const fig = figureHtml(room, [c, r]);
-    cells += `<div class="cell ${terr} ${r === 4 ? 'entry' : ''} ${hl[k] || ''}" style="${cellTile(terr, c, r)}" data-act="cell" data-c="${c}" data-r="${r}">${fig || (obj ? svg(obj) : (terr === 'X' && !S.art ? svg('X') : ''))}</div>`;
-  }
-  const t = room.hs && room.hs[me.id];
-  let panel = '';
-  if (S.anim) panel = `<div class="enemyturn">${esc(S.anim.text)}</div>`;
-  else if (!combat) panel = freePanel(me, room);
-  else if (st.phase === 'boss' && !myTurn) { const cur = st.players.find((x) => x.id === room.order[room.turn]); panel = `<div class="card center"><div class="kicker">Turno di ${esc(cur.name)}</div><div class="sub">Quando tutti avranno giocato, toccherà ai nemici.</div></div>`; }
-  else if (t && t.phase === 'energy') panel = energyPanel(me, room, t);
-  else if (t) panel = actPanel(me, room, t);
-  return `<div class="row" style="justify-content:space-between"><div class="kicker">${esc(room.name)}</div><div class="sub">${combat ? (st.phase === 'boss' ? 'Round ' + room.round : 'Turno ' + room.round) : 'Stanza libera'}</div></div>
-    <div class="board-wrap"><div class="board" style="${P.equipped('board').color ? 'background:' + P.equipped('board').color : ''}">${cells}</div></div>
-    ${panel}
-    ${combat ? enemyList(room) : ''}
-    ${roomLegend(room)}`;
-}
-function freePanel(me, room) {
-  const ab = E.heroForm(me).ability;
-  const onShop = room.objects[E.K(room.heroPos[me.id] || [9, 9])] === 'M';
-  const btn = (act, label, cls = '') => `<button class="btn small ${cls}" data-act="${act}">${label}</button>`;
-  return `<div class="hint">${S.ui.mode === 'interact' ? 'Tocca uno scrigno sigillato adiacente.' : 'Stanza libera: tocca una casella per muoverti e raccogliere gli oggetti.'}</div>
-    <div class="actions">${btn('bag', 'Zaino')}${['cura', 'rinascita'].includes(ab.id) ? btn('m-ability', esc(ab.name)) : ''}${btn('m-interact', 'Interagisci', S.ui.mode === 'interact' ? 'active' : '')}${onShop ? btn('shop', 'Mercante', 'warn') : ''}${btn('exit', 'Esci dalla stanza', 'primary')}</div>`;
-}
-function energyPanel(me, room, t) {
-  if (S.ui.asgKey !== String(t.rid)) { S.ui.asg = defaultAssign(t.dice); S.ui.asgKey = String(t.rid); S.ui.pickDie = null; }
-  const tot = E.heroTotals(S.state, me, room, S.ui.asg); const base = E.heroStats(S.state, me, room);
-  const slots = ['vel', 'att', 'dif'].map((k, i) => {
-    const die = S.ui.asg[i];
-    return `<div class="slot ${S.ui.pickDie === i ? 'sel' : ''}" data-act="slot" data-i="${i}">
-      <div class="slabel">${STAT_LABEL[k]}</div>
-      <div class="sdie">${dieSvg(t.dice[die])}</div>
-      <div class="stot">${base[k]} + ${t.dice[die]}${k === 'vel' && t.net ? ' − 2' : ''} = <b>${tot[k]}</b></div>
-    </div>`;
-  }).join('');
-  const extra = [];
-  if (me.hero === 'vex' && t.flips < (me.evo ? 2 : 1)) extra.push(`<button class="btn small" data-act="flip" ${S.ui.pickDie == null ? 'disabled' : ''}>Scaltra: gira il dado scelto</button>`);
-  if (me.hero === 'strix' && (room.perCombat['riav' + me.id] || 0) < (me.evo ? 2 : 1)) extra.push('<button class="btn small" data-act="reroll">Riavvolgere: ritira</button>');
-  if (me.items.some((x) => x.id === 'occhio' && x.eq && !x.ex)) extra.push('<button class="btn small" data-act="reroll-occhio">Occhio del Vuoto: ritira</button>');
-  return `<div class="card energy">
-      <div class="kicker center">Energia · assegna i dadi</div>
-      <div class="sub center" style="margin:4px 0 8px">Tocca due dadi per scambiarli. Velocità per muoverti, Attacco per ferire, Difesa contro il turno nemico.</div>
-      <div class="slots">${slots}</div>
-      ${extra.length ? `<div class="row wrap" style="justify-content:center;margin-top:8px">${extra.join('')}</div>` : ''}
-      <button class="btn primary" data-act="assign" style="width:100%;margin-top:10px">Conferma ed entra in azione</button>
-    </div>`;
-}
-function defaultAssign(dice) {
-  // il dado più alto in Attacco, il medio in Difesa, il più basso in Velocità
-  const idx = [0, 1, 2].sort((a, b) => dice[b] - dice[a]);
-  return [idx[2], idx[0], idx[1]];
-}
-function actPanel(me, room, t) {
-  const ab = E.heroForm(me).ability;
-  const btn = (act, label, cls = '', dis = false) => `<button class="btn small ${cls}" data-act="${act}" ${dis ? 'disabled' : ''}>${label}</button>`;
-  const mode = S.ui.mode;
-  const abDis = t.ability;
-  return `<div class="points">
-      <div class="pt"><span>Velocità</span><b>${t.vel}</b></div>
-      <div class="pt"><span>Attacco</span><b>${t.att}</b></div>
-      <div class="pt"><span>Difesa</span><b>${t.dif}</b></div>
-    </div>
-    <div class="hint">${hintText(me, room, t)}</div>
-    <div class="actions">${btn('m-ability', esc(ab.name) + ' · 1 O₂', mode.startsWith('ab') ? 'active' : '', abDis)}${btn('bag', 'Zaino')}${btn('m-interact', 'Interagisci', mode === 'interact' ? 'active' : '')}${mode !== 'move' ? btn('m-move', 'Annulla') : ''}${btn('end', 'Fine turno', 'warn')}</div>`;
-}
-function hintText(me, room, t) {
-  const m = S.ui.mode; const id = E.heroForm(me).ability.id;
-  if (m === 'ab-target' || m === 'granata') return 'Tocca il nemico bersaglio.';
-  if (m === 'ab-cell') return id === 'carica' ? 'Tocca la casella d\'arrivo della Carica (in linea retta).' : 'Tocca la casella del drone.';
-  if (m === 'ab-two') return S.ui.sel.length ? 'Tocca la seconda figura.' : 'Tocca la prima figura da scambiare.';
-  if (m === 'interact') return 'Tocca uno scrigno sigillato o un terminale adiacente (2 Velocità).';
-  const can = E.attackTargets(S.state, me).map((u) => room.enemies.find((e) => e.uid === u)).filter((e) => t.att >= E.attackCost(S.state, me, room, e));
-  if (can.length) return 'Rosso = puoi colpire (1 danno per tocco). Azzurro = puoi muoverti (2 dritto, 3 in diagonale).';
-  return 'Azzurro = puoi muoverti (2 dritto, 3 in diagonale). Quando hai finito tocca Fine turno.';
-}
-function enemyList(room) {
-  const st = S.state;
-  const rows = room.enemies.filter((e) => !enemyHidden(e)).map((e) => {
-    const es = E.enemyStats(st, room, e); const d = e.boss ? BOSSES[e.bossId] : ENEMIES[e.type];
-    const extra = e.boss ? `Fase ${room.phase2 ? '2' : '1'}: ${room.phase2 ? d.f2 : d.f1}` : d.text;
-    const art = enemyArt(e);
-    return `<div class="erow">${art ? `<span class="eart" style="--ec:${ENEMY_COLOR[e.color]}">${artSvg(art)}</span>` : `<span class="edot" style="background:${ENEMY_COLOR[e.color]}"></span>`}<div><b>${esc(d.name)}</b> · ♥ ${e.pv}/${e.pvMax}<br><span class="muted">Vel ${es.vel} · Att ${es.att} · Dif ${es.dif} · Gitt ${es.gitt}${e.skip ? ' · salta il turno' : ''}</span><br><span class="sub">${esc(extra)}</span></div></div>`;
-  }).join('');
-  return `<div class="card enemyinfo" style="margin-top:10px"><div class="kicker" style="margin-bottom:6px">Nemici</div>${rows || '<span class="muted">Nessuno</span>'}</div>`;
-}
 
 // ---------- turno nemico animato ----------
 function maybeAnimate() {
@@ -682,11 +732,17 @@ function viewModal(me) {
   if (m === 'rules') return modal(viewRules());
   if (m === 'legend') return modal(viewLegend());
   if (m === 'settings') return modal(viewSettings());
+  if (m === 'sparks') return modal(viewSparks(me));
+  if (m === 'foe') return modal(viewFoe(me));
+  if (m === 'evolved') return modal(viewEvolved(me));
+  if (m === 'log') return modal(`<div class="kicker">Diario della missione</div><div class="loglist">${S.state.log.slice(-60).reverse().map((l) => `<div class="${l.pid === S.myId ? 'mine' : ''}">${esc(l.t)}</div>`).join('')}</div><button class="btn" data-act="close" style="width:100%;margin-top:12px">Chiudi</button>`);
   if (m === 'menu') return modal(`<div class="kicker">Pausa</div><div class="stack" style="margin-top:10px">
     <button class="btn primary" data-act="close">Riprendi</button>
     <button class="btn" data-act="settings">Audio</button>
     <button class="btn" data-act="rules">Guida al gioco</button>
     <button class="btn" data-act="legend">Legenda icone</button>
+    <button class="btn" data-act="log">Diario della missione</button>
+    ${S.mode === 'host' ? `<div class="sub center">Codice per gli amici: <b class="partycode-sm">${esc(S.code)}</b></div>` : ''}
     <button class="btn warn" data-act="to-menu">${S.mode === 'client' ? 'Esci dalla partita' : 'Salva ed esci al menu'}</button>
     ${S.mode === 'host' ? '<div class="sub">Gli altri giocatori verranno scollegati: potrai riprendere la partita dal menu con un nuovo codice.</div>' : ''}</div>`);
   return '';
@@ -705,17 +761,70 @@ function viewBag(me) {
   const onShop = room && room.objects[E.K(room.heroPos[me.id] || [9, 9])] === 'M' && !room.inCombat && st.phase !== 'boss';
   const canGive = st.players.length > 1 && (me.hero === 'brann' || me.stage === 'wait');
   const allies = st.players.filter((p) => p.id !== me.id && (me.hero === 'brann' || p.stage === 'wait'));
-  const rows = me.items.map((it, i) => {
-    const d = ITEMS[it.id]; const equip = ['arma', 'corazza', 'artefatto'].includes(d.type);
+  const card = (it, i) => {
+    const d = ITEMS[it.id]; const equip = ['arma', 'corazza', 'artefatto'].includes(d.type); const key = d.type === 'chiave';
     let b = '';
     if (d.type === 'consumabile' && me.stage !== 'wait') b += `<button class="btn small primary" data-act="use" data-i="${i}">Usa</button>`;
     if (equip && !it.eq) b += `<button class="btn small" data-act="equip" data-i="${i}">Equipaggia</button>`;
-    if (onShop) b += `<button class="btn small warn" data-act="sell" data-i="${i}">Vendi</button>`;
-    if (canGive) b += allies.map((a) => `<button class="btn small" data-act="give" data-i="${i}" data-to="${esc(a.id)}">A ${esc(a.name)}</button>`).join('');
-    b += `<button class="btn small" data-act="discard" data-i="${i}">✕</button>`;
-    return `<div class="item"><div><div class="iname">${d.name} ${it.eq ? '<span class="badge">EQUIPAGGIATO</span>' : ''} ${it.ex ? '<span class="badge ex">ESAURITO</span>' : ''}</div><div class="itext">${d.type} · ${d.text}</div></div><div class="row wrap" style="justify-content:flex-end">${b}</div></div>`;
-  }).join('');
-  return `<div class="kicker">Zaino di ${E.heroName(me)}</div><p class="sub">1 arma, 1 corazza, 1 artefatto equipaggiati e 2 posti nello zaino. Usare ed equipaggiare non costa punti.</p>${rows || '<p class="muted">Nessun Reperto.</p>'}<button class="btn" data-act="close" style="width:100%;margin-top:12px">Chiudi</button>`;
+    if (onShop && !key) b += `<button class="btn small warn" data-act="sell" data-i="${i}">Vendi 1 PX</button>`;
+    if (canGive && !key) b += allies.map((a) => `<button class="btn small" data-act="give" data-i="${i}" data-to="${esc(a.id)}">Dai a ${esc(a.name)}</button>`).join('');
+    if (!key) b += `<button class="btn small" data-act="discard" data-i="${i}" aria-label="Scarta">Scarta</button>`;
+    return `<div class="bag-item ${it.eq ? 'eq' : ''}"><i class="bag-ic">${UI[TYPE_ICON[d.type]] || ''}</i><div class="bag-body"><b>${d.name}</b><small>${d.text}</small>${b ? `<div class="bag-btns">${b}</div>` : ''}</div></div>`;
+  };
+  const slot = (ty, label) => {
+    const i = me.items.findIndex((x) => x.eq && ITEMS[x.id].type === ty);
+    return i >= 0 ? `<div class="bag-slot"><span class="bag-lbl">${label}</span>${card(me.items[i], i)}</div>` : `<div class="bag-slot empty"><span class="bag-lbl">${label}</span><div class="bag-item"><i class="bag-ic">${UI[TYPE_ICON[ty]]}</i><div class="bag-body"><small>Vuoto</small></div></div></div>`;
+  };
+  const loose = me.items.map((it, i) => [it, i]).filter(([it]) => !it.eq && ITEMS[it.id].type !== 'chiave');
+  const keys = me.items.map((it, i) => [it, i]).filter(([it]) => it.id === 'chiave');
+  return `<div class="kicker">Zaino di ${esc(E.heroName(me))}</div>
+    <div class="bag-sec">Equipaggiati</div>${slot('arma', 'Arma')}${slot('corazza', 'Corazza')}${slot('artefatto', 'Artefatto')}
+    <div class="bag-sec">Nello zaino <small>${loose.length}/2 posti</small></div>
+    ${loose.length ? loose.map(([it, i]) => card(it, i)).join('') : '<p class="sub">Nessun oggetto: raccogli scrigni e Reperti nelle stanze.</p>'}
+    ${keys.length ? `<div class="bag-sec">Chiavi <small>non occupano posto</small></div>${card(keys[0][0], keys[0][1]).replace('</b>', ` ×${keys.length}</b>`)}` : ''}
+    <p class="sub">Usare ed equipaggiare non costa punti. Gli oggetti consumati spariscono da soli.</p>
+    <button class="btn" data-act="close" style="width:100%;margin-top:8px">Chiudi</button>`;
+}
+function viewSparks(me) {
+  const h = HEROES[me.hero]; const ev = h.evo; const ready = !me.evo && me.scint >= 4;
+  const big = [0, 1, 2, 3].map((i) => `<span class="pip big ${i < me.scint || me.evo ? 'on' : ''}"></span>`).join('');
+  const row = (icon, title, text) => `<div class="sp-row"><i class="sp-ic">${icon}</i><div><b>${title}</b><small>${text}</small></div></div>`;
+  return `<div class="kicker">Scintille</div>
+    <div class="sp-meter">${big}<b>${me.evo ? 'Evoluto!' : me.scint + ' / 4'}</b></div>
+    <p>Le Scintille sono l'energia dei Precursori. Con <b>4 Scintille</b> ${h.name} si <b>evolve</b> in <b>${esc(ev.name)}</b>: PV pieni, statistiche migliori e la nuova abilità <b>${esc(ev.ability.name)}</b>.</p>
+    <div class="bag-sec">Come ottenerle</div>
+    ${row(UI.spark, `Impresa di ${h.name} <em>max 1 per stanza</em>`, esc(h.base.spark))}
+    ${row(UI.lift, 'Ascensore', '+1 Scintilla ogni volta che completi un Ponte.')}
+    ${row(OBJ_ART.A ? artSvg(OBJ_ART.A) : '', 'Altare dei Precursori', 'Offri 2 PV in cambio di 1 Scintilla.')}
+    <div class="bag-sec">Attenzione</div>
+    <p class="sub">Se inizi il turno su una casella contaminata, o se un nemico Vetrificato ti ferisce, perdi 1 Scintilla (mai sotto 1).</p>
+    ${ready ? '<button class="btn primary evo-btn" data-act="evolve">Evolvi ora</button>' : ''}
+    <button class="btn" data-act="close" style="width:100%;margin-top:8px">Chiudi</button>`;
+}
+function viewFoe(me) {
+  const st = S.state; const room = st.bossRoom || E.roomOf(st, me);
+  const e = room && room.enemies.find((x) => x.uid === S.ui.foe);
+  if (!e) return '<p>Il nemico non c\'è più.</p><button class="btn" data-act="close" style="width:100%">Chiudi</button>';
+  const es = E.enemyStats(st, room, e); const d = e.boss ? BOSSES[e.bossId] : ENEMIES[e.type];
+  const cost = E.attackCost(st, me, room, e);
+  const inRange = E.attackTargets(st, me).includes(e.uid);
+  const extra = e.boss ? `<b>Fase ${room.phase2 ? '2' : '1'}:</b> ${esc(room.phase2 ? d.f2 : d.f1)}` : esc(d.text);
+  const stat = (k, v, label, note) => `<div class="foe-st">${ic(k)}<b>${v}</b><span>${label}</span><small>${note}</small></div>`;
+  return `<div class="foe-head" style="--ec:${ENEMY_COLOR[e.color]}"><span class="foe-art">${artSvg(enemyArt(e))}</span>
+      <div><div class="kicker">${e.boss ? 'Boss' : d.fam + (d.tier === 'elite' ? ' · élite' : '')}</div><h2>${esc(d.name)}</h2><div class="g-foe-hp big">${hpBar(e.pv, e.pvMax)} PV</div></div></div>
+    <div class="foe-grid">${stat('vel', es.vel, 'Velocità', 'quanto si muove')}${stat('att', es.att, 'Attacco', 'si somma agli altri, ÷ tua Difesa')}${stat('dif', es.dif, 'Difesa', `${cost} Attacco = 1 danno`)}${stat('gitt', es.gitt, 'Gittata', 'distanza di tiro')}</div>
+    <div class="foe-ab">${extra}</div>
+    ${e.key ? `<div class="foe-key">${ic('key')}<span>Porta la <b>Chiave dello scrigno</b>: sconfiggilo per prenderla.</span></div>` : ''}
+    <p class="sub center">${inRange ? `È a tiro: ogni ${cost} punti Attacco = 1 danno.` : 'Ora non è a tiro: avvicinati o trova una linea libera.'}</p>
+    <button class="btn" data-act="close" style="width:100%">Chiudi</button>`;
+}
+function viewEvolved(me) {
+  const f = E.heroForm(me); const h = HEROES[me.hero];
+  return `<div class="evo-show">${hasArt(me.hero) ? `<div class="portrait big evo-glow" style="${portraitStyle(me.hero)};--hc:${h.color};${skinCss(me.hero)}"></div>` : ''}
+    <div class="kicker">Evoluzione!</div><h2>${esc(E.heroName(me))}</h2>
+    <p>PV pieni (${me.pv}). Nuova abilità: <b>${esc(f.ability.name)}</b>. ${esc(f.ability.text)}</p>
+    <p class="sub">${esc(f.talent.name)}: ${esc(f.talent.text)}</p>
+    <button class="btn primary" data-act="close" style="width:100%">Fantastico!</button></div>`;
 }
 function viewSheet(me) {
   const h = HEROES[me.hero]; const f = E.heroForm(me);
@@ -738,7 +847,7 @@ const MINI = {
 const LEGEND = [
   { g: 'Oggetti: entraci sopra', items: [
     { k: 'C', name: 'Scrigno', how: 'Entraci sopra: peschi 1 Reperto (arma, corazza o consumabile).' },
-    { k: 'H', name: 'Kit medico', how: 'Entraci sopra: +2 PV e ricarichi i Reperti esauriti.' },
+    { k: 'H', name: 'Kit medico', how: 'Entraci sopra: +2 PV e ripari l\'arma guasta.' },
     { k: 'O', name: 'Bombola', how: 'Entraci sopra: +2 Ossigeno.' },
     { k: 'E', name: 'Gemma', how: 'Entraci sopra: +1 PX, la moneta del Mercante.' },
     { k: 'P', name: 'Prigioniero', how: 'Entraci sopra: tiri un dado. 3–6 è un sopravvissuto (+1 PX e 1 Reperto); 1–2 è un nemico travestito.' },
@@ -746,9 +855,9 @@ const LEGEND = [
     { k: 'M', name: 'Mercante', how: 'Entraci sopra (senza nemici) e tocca «Mercante»: cure, Ossigeno e Reperti in cambio di PX.' },
     { k: 'Z', name: 'Trappola', how: 'Meglio evitarla: se ci entri, con 1–2 sul dado perdi 1 PV.' },
   ] },
-  { g: 'Oggetti: mettiti accanto e tocca Interagisci', items: [
-    { k: 'L', name: 'Scrigno sigillato', how: 'Accanto (anche in diagonale) → Interagisci → tocca lo scrigno. 4+ sul dado = 2 Reperti, altrimenti scatta un Allarme (puoi riprovare).' },
-    { k: 'T', name: 'Terminale', how: 'Accanto → Interagisci → tocca il terminale. Il nemico più forte salta il turno. Sul Ponte di comando: 2 danni al Boss.' },
+  { g: 'Scrigno sigillato e Chiave', items: [
+    { k: 'L', name: 'Scrigno sigillato', how: 'Si apre solo con la Chiave: entraci sopra e ottieni 2 Reperti. Gekk lo apre anche senza.' },
+    { k: 'K', name: 'Chiave', how: 'La porta un nemico della stanza (ha la chiave d\'oro sul gettone): sconfiggilo e finisce nel tuo zaino.' },
   ] },
   { g: 'Caselle', items: [
     { k: 'X', name: 'Ostacolo', how: 'Non si attraversa (solo chi vola o salta) e blocca la vista.' },
@@ -759,18 +868,19 @@ const LEGEND = [
   ] },
   { g: 'Figure', items: [
     { k: 'mhero', name: 'Il tuo eroe', how: 'Il cerchio con il bordo azzurro. Il numero in basso sono i tuoi PV.' },
-    { k: 'menemy', name: 'Nemico', how: 'Cerchio colorato con il nome; il numero sono i suoi PV. La sua scheda è nella lista «Nemici» sotto la griglia.' },
+    { k: 'menemy', name: 'Nemico', how: 'Il numero sono i suoi PV. Tocca il nemico (o la sua scheda sotto la griglia) per vedere statistiche e abilità.' },
     { k: 'mboss', name: 'Boss', how: 'Il cerchio grande con il bordo arancione, solo nel Ponte di comando.' },
     { k: 'mdrone', name: 'Drone di Gekk', how: 'Blocca i nemici e li colpisce quando Gekk usa l\'abilità.' },
   ] },
   { g: 'Caselle evidenziate', items: [
     { k: 'hhl', name: 'Azzurro', how: 'Puoi muoverti qui: tocca la casella.' },
     { k: 'hhlr', name: 'Rosso', how: 'Puoi colpire questo nemico: ogni tocco = 1 danno.' },
-    { k: 'hhla', name: 'Arancione', how: 'Bersaglio dell\'abilità o di Interagisci.' },
+    { k: 'hhla', name: 'Arancione', how: 'Bersaglio dell\'abilità.' },
   ] },
 ];
 function legendIcon(k) {
   if (k === 'mhero' && S.art) return `<div class="lg-cell"><div class="fig hero face me" style="${faceStyle('ursa')};--hc:#4FD1C5"><span class="pv">6</span></div></div>`;
+  if (k === 'K') return `<div class="lg-cell"><i class="gi cellkey">${UI.key}</i></div>`;
   if (k[0] === 'm') return `<div class="lg-cell">${MINI[k.slice(1)]}</div>`;
   if (k[0] === 't') return `<div class="lg-cell cell ${k === 'tentry' ? 'entry' : k.slice(1)}" style="${k === 'tentry' ? cellTile('', 0, 0) : cellTile(k.slice(1), 0, 0)}"></div>`;
   if (k === 'X' && S.art) return `<div class="lg-cell cell" style="${tileStyle(TILE.X)}"></div>`;
@@ -814,7 +924,8 @@ const GUIDE = [
     <p><b>Consiglio:</b> se non riesci a finire i nemici in questo turno, metti un dado alto in Difesa.</p>` },
   { t: 'Abilità e risorse', b: `<p><b>Abilità speciale:</b> una volta per turno, costa 1 Ossigeno, non costa punti. La trovi toccando il nome dell'eroe in alto.</p>
     <p><b>Ossigeno (O₂):</b> 6 per Ponte, ogni stanza costa 1. A 0 perdi PV invece di Ossigeno.</p>
-    <p><b>Scintille ✦:</b> le ottieni con l'impresa del tuo eroe e a ogni Ascensore. A 4 ti <b>evolvi</b>: più forte e PV pieni.</p>
+    <p><b>Scintille ✦:</b> le ottieni con l'impresa del tuo eroe, a ogni Ascensore e all'Altare. Con 4 si illumina il pulsante <b>EVOLVI ORA</b>: toccalo e il tuo eroe si trasforma, più forte e con PV pieni.</p>
+    <p><b>Scrigno sigillato:</b> la Chiave la porta un nemico della stanza (chiave d'oro sul gettone). Sconfiggilo, poi entra nello scrigno.</p>
     <p class="ex"><b>Esempio:</b> Kiro usa «Mira»: 1 danno gratis a un nemico lontano, poi spende l'Attacco su un altro.</p>` },
   { t: 'Dopo lo scontro', b: `<p>Stanza ripulita: scegli <b>+1 a un'abilità</b> (per sempre) <b>oppure</b> la <b>cura completa</b>. A volte trovi anche un Reperto.</p>
     <p class="ex"><b>Esempio:</b> hai 6 PV su 6? Prendi +1 Attacco. Ne hai 2? Meglio curarti.</p>
@@ -897,7 +1008,9 @@ function render() {
   observe();
   autosave();
   music(musicFor());
+  document.body.classList.toggle('ingame', html.startsWith('<div class="g">'));
   app.innerHTML = html;
+  fitBoard();
   for (const [id, k] of [['vol-music', 'music'], ['vol-sfx', 'sfx']]) {
     const r = document.getElementById(id); if (r) r.addEventListener('input', () => setAudioPrefs({ [k]: Number(r.value) / 100 }));
   }
@@ -907,6 +1020,15 @@ function render() {
   const cd = document.getElementById('code'); if (cd) cd.addEventListener('input', () => { S.code = cd.value.toUpperCase(); });
 }
 
+// la griglia occupa tutto lo spazio libero restando quadrata
+function fitBoard() {
+  const box = document.querySelector('.g-boardbox'); if (!box) return;
+  const b = box.querySelector('.board'); if (!b) return;
+  const size = Math.floor(Math.min(box.clientWidth, box.clientHeight));
+  if (size > 0) { b.style.width = size + 'px'; b.style.height = size + 'px'; }
+}
+window.addEventListener('resize', fitBoard);
+
 // ---------- tocchi ----------
 app.addEventListener('click', (ev) => {
   unlockAudio();
@@ -914,7 +1036,7 @@ app.addEventListener('click', (ev) => {
   const act = el.dataset.act;
   if (act !== 'cell' && act !== 'close-bg' && act !== 'noop') sfx('click');
   if ((act === 'close-bg' || act === 'noop') && ev.target !== el) return;
-  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules', 'legend', 'rule-next', 'rule-prev', 'menu', 'settings', 'to-menu'].includes(act)) return;
+  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules', 'legend', 'rule-next', 'rule-prev', 'menu', 'settings', 'to-menu', 'foe', 'sparks', 'log', 'info', 'bag'].includes(act)) return;
   handle(act, el.dataset);
 });
 function setMode(m) { S.ui.mode = m; S.ui.sel = []; render(); }
@@ -929,6 +1051,11 @@ function handle(act, ds) {
     case 'rule-prev': S.ui.rulePage = Math.max(0, (S.ui.rulePage || 0) - 1); return render();
     case 'go-solo': S.screen = 'solo'; S.err = ''; return render();
     case 'resume': return resumeGame();
+    case 'info': return toast(INFO[ds.k] || '');
+    case 'foe': S.ui.foe = Number(ds.id); S.ui.modal = 'foe'; return render();
+    case 'sparks': S.ui.modal = 'sparks'; return render();
+    case 'log': S.ui.modal = 'log'; return render();
+    case 'evolve': S.ui.modal = null; return send({ type: 'evolve' });
     case 'drop-save': S.ui.modal = 'drop'; return render();
     case 'drop-yes': store.del(SAVE_KEY); S.ui.modal = null; return render();
     case 'settings': S.ui.modal = 'settings'; return render();
@@ -963,7 +1090,6 @@ function handle(act, ds) {
     case 'reward': return send({ type: 'answer', stat: ds.k });
     case 'reward-heal': return send({ type: 'answer', heal: true });
     case 'm-move': return setMode('move');
-    case 'm-interact': return setMode('interact');
     case 'm-ability': return startAbility(me);
     case 'end': S.ui.info = null; S.ui.mode = 'move'; return send({ type: 'end' });
     case 'exit': resetUi(); return send({ type: 'exit' });
@@ -1002,7 +1128,7 @@ function onCell(me, c) {
   if (mode === 'move') {
     if (enemy && hl[k] === 'hlr') return send({ type: 'attack', target: enemy.uid });
     if (hl[k]) return send({ type: 'move', to: c });
-    if (enemy && E.inCombat(st, room)) return toast('Fuori gittata, senza vista o Attacco insufficiente.');
+    if (enemy) { S.ui.foe = enemy.uid; S.ui.modal = 'foe'; return render(); }
     const info = legendText(room.objects[k] || room.terrain[k] || '');
     if (info) toast(info);
     return;
@@ -1016,7 +1142,6 @@ function onCell(me, c) {
     const cells = [S.ui.sel[0], c]; S.ui.mode = 'move'; S.ui.sel = [];
     return send({ type: 'ability', cells });
   }
-  if (mode === 'interact') { if (hl[k]) { S.ui.mode = 'move'; return send({ type: 'interact', cell: c }); } }
 }
 
 render();
