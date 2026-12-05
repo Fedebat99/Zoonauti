@@ -3,17 +3,20 @@ import * as E from './engine.js';
 import { HEROES, ENEMIES, BOSSES, MODULES, ITEMS, STAT_MAX } from './data.js';
 import { hostParty, joinParty } from './net.js';
 import { ENEMY_ART, BOSS_ART, DRONE_ART, OBJ_ART, artSvg } from './art.js';
+import { unlockAudio, sfx, music, audioPrefs, setAudioPrefs, TRACKS } from './audio.js';
+import * as P from './pass.js';
 
 const app = document.getElementById('app');
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignora */ } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignora */ } },
 };
 const S = {
   screen: 'home', name: store.get('zoo_name') || '', mode: null, myId: null, state: null,
   lobby: null, net: null, code: '', pick: null, err: '',
   ui: { mode: 'move', sel: [], info: null, modal: null, asg: [0, 1, 2], asgKey: '', pickDie: null },
-  anim: null, lastEv: 0,
+  anim: null, lastEv: 0, snap: null, runXp: 0, runUnlocks: [], runStartLevel: 1,
 };
 if (!store.get('zoo_pid')) store.set('zoo_pid', 'p' + Math.random().toString(36).slice(2, 10));
 const PID = store.get('zoo_pid') || ('p' + Math.random().toString(36).slice(2, 10));
@@ -103,26 +106,29 @@ function afterChange() {
 }
 
 // ---------- multigiocatore ----------
-async function createParty() {
-  if (!S.name.trim()) return toast('Scrivi il tuo nome.');
+async function createParty(sv) {
+  if (!sv && !S.name.trim()) return toast('Scrivi il tuo nome.');
   S.err = ''; S.screen = 'loading'; render();
   try {
-    S.lobby = { players: [{ id: PID, name: S.name.trim(), hero: null }] };
+    S.lobby = sv ? (sv.lobby || { players: [] }) : { players: [{ id: PID, name: S.name.trim(), hero: null, cos: P.myCosmetics() }] };
     S.net = await hostParty({
       onMessage(conn, msg) {
         if (msg.t === 'hello') {
           S.net.bind(conn, msg.pid);
           if (S.state) {
-            if (S.state.players.some((p) => p.id === msg.pid)) S.net.send(conn, { t: 'state', state: S.state });
+            if (S.state.players.some((p) => p.id === msg.pid)) {
+              const lp = S.lobby.players.find((p) => p.id === msg.pid); if (lp && msg.cos) lp.cos = { ...msg.cos, skin: (lp.cos && lp.cos.skin) || '' };
+              S.net.send(conn, { t: 'lobby', lobby: S.lobby }); S.net.send(conn, { t: 'state', state: S.state });
+            }
             else S.net.send(conn, { t: 'err', msg: 'La partita è già iniziata.' });
             return;
           }
           if (S.lobby.players.length >= 4 && !S.lobby.players.some((p) => p.id === msg.pid)) { S.net.send(conn, { t: 'err', msg: 'Il party è pieno (4 giocatori).' }); return; }
-          if (!S.lobby.players.some((p) => p.id === msg.pid)) S.lobby.players.push({ id: msg.pid, name: String(msg.name).slice(0, 16), hero: null });
+          if (!S.lobby.players.some((p) => p.id === msg.pid)) S.lobby.players.push({ id: msg.pid, name: String(msg.name).slice(0, 16), hero: null, cos: msg.cos || null });
           S.net.broadcast({ t: 'lobby', lobby: S.lobby }); render();
         } else if (msg.t === 'pick' && !S.state) {
           const pl = S.lobby.players.find((p) => p.id === msg.pid);
-          if (pl && !S.lobby.players.some((p) => p.hero === msg.hero && p.id !== msg.pid) && HEROES[msg.hero]) pl.hero = msg.hero;
+          if (pl && !S.lobby.players.some((p) => p.hero === msg.hero && p.id !== msg.pid) && HEROES[msg.hero]) { pl.hero = msg.hero; if (msg.cos) pl.cos = msg.cos; }
           S.net.broadcast({ t: 'lobby', lobby: S.lobby }); render();
         } else if (msg.t === 'act' && S.state) {
           const err = E.apply(S.state, msg.pid, msg.a);
@@ -135,7 +141,12 @@ async function createParty() {
         else if (pid) toast('Un giocatore si è disconnesso: può rientrare con lo stesso codice.');
       },
     });
-    S.mode = 'host'; S.myId = PID; S.code = S.net.code; S.screen = 'lobby'; render();
+    S.mode = 'host'; S.myId = PID; S.code = S.net.code;
+    if (sv) {
+      S.state = sv.state; S.lastEv = S.state.evSeq; resetUi(); S.screen = 'game'; S.snap = snapOf(S.state);
+      toast(`Partita ripresa! Codice per gli amici: ${S.code}`);
+    } else S.screen = 'lobby';
+    render();
   } catch (e) { S.screen = 'home'; S.err = e.message; render(); }
 }
 async function joinWithCode(code) {
@@ -146,21 +157,21 @@ async function joinWithCode(code) {
     S.net = await joinParty(code, {
       onMessage(msg) {
         if (msg.t === 'lobby') { S.lobby = msg.lobby; if (S.screen !== 'game') S.screen = 'lobby'; render(); }
-        else if (msg.t === 'state') { const first = !S.state; S.state = msg.state; if (first) { S.lastEv = msg.state.evSeq; firstGuide(); } S.screen = 'game'; render(); }
+        else if (msg.t === 'state') { const first = !S.state; S.state = msg.state; if (first) { S.lastEv = msg.state.evSeq; beginRun(); firstGuide(); } S.screen = 'game'; render(); }
         else if (msg.t === 'err') toast(msg.msg);
       },
       onClose() { toast('Connessione con l\'host persa.'); },
     });
     S.mode = 'client'; S.myId = PID; S.code = code.toUpperCase();
-    S.net.send({ t: 'hello', pid: PID, name: S.name.trim().slice(0, 16) });
+    S.net.send({ t: 'hello', pid: PID, name: S.name.trim().slice(0, 16), cos: P.myCosmetics() });
   } catch (e) { S.screen = 'join'; S.err = e.message; render(); }
 }
 function pickHero(id) {
-  if (S.mode === 'client') { S.net.send({ t: 'pick', pid: PID, hero: id }); return; }
+  if (S.mode === 'client') { S.net.send({ t: 'pick', pid: PID, hero: id, cos: P.myCosmetics(id) }); return; }
   if (S.mode === 'host') {
     const me = S.lobby.players.find((p) => p.id === PID);
     if (S.lobby.players.some((p) => p.hero === id && p.id !== PID)) return;
-    me.hero = id; S.net.broadcast({ t: 'lobby', lobby: S.lobby }); render(); return;
+    me.hero = id; me.cos = P.myCosmetics(id); S.net.broadcast({ t: 'lobby', lobby: S.lobby }); render(); return;
   }
   S.pick = id; render();
 }
@@ -168,16 +179,119 @@ function startSolo() {
   if (!S.pick) return toast('Scegli un eroe.');
   S.mode = 'sp'; S.myId = 'solo';
   S.state = E.newGame([{ id: 'solo', name: S.name.trim() || HEROES[S.pick].name, hero: S.pick }]);
-  S.screen = 'game'; resetUi(); firstGuide(); render();
+  S.screen = 'game'; resetUi(); beginRun(); firstGuide(); render();
 }
 function startParty() {
   if (S.lobby.players.some((p) => !p.hero)) return toast('Tutti devono scegliere un eroe.');
   S.state = E.newGame(S.lobby.players.map((p) => ({ id: p.id, name: p.name, hero: p.hero })));
-  S.screen = 'game'; resetUi(); firstGuide(); afterChange();
+  S.screen = 'game'; resetUi(); beginRun(); firstGuide(); afterChange();
 }
 function firstGuide() { if (!store.get('zoo_guide')) { store.set('zoo_guide', '1'); S.ui.modal = 'rules'; S.ui.rulePage = 0; } }
 function resetUi() { S.ui = { mode: 'move', sel: [], info: null, modal: null, asg: [0, 1, 2], asgKey: '', pickDie: null }; }
-function backHome() { if (S.net) { try { S.net.close(); } catch (e) { /* ignora */ } } S.net = null; S.mode = null; S.state = null; S.lobby = null; S.pick = null; S.screen = 'home'; resetUi(); render(); }
+function backHome() { if (S.net) { try { S.net.close(); } catch (e) { /* ignora */ } } S.net = null; S.mode = null; S.state = null; S.anim = null; S.snap = null; S.lobby = null; S.pick = null; S.screen = 'home'; resetUi(); render(); }
+
+// ---------- salvataggio partita ----------
+const SAVE_KEY = 'zoo_save';
+function readSave() { try { const sv = JSON.parse(store.get(SAVE_KEY) || 'null'); return sv && sv.v === 1 && sv.state ? sv : null; } catch (e) { return null; } }
+function autosave() {
+  if (S.screen !== 'game' || !S.state || !(S.mode === 'sp' || S.mode === 'host')) return;
+  if (S.state.phase === 'won' || S.state.phase === 'lost') { store.del(SAVE_KEY); return; }
+  store.set(SAVE_KEY, JSON.stringify({ v: 1, mode: S.mode, myId: S.myId, state: S.state, lobby: S.lobby, runXp: S.runXp, runStartLevel: S.runStartLevel, t: Date.now() }));
+}
+// Dopo il caricamento i numeri dei nemici vengono rinumerati, così i nuovi nemici non si sovrappongono ai vecchi.
+function renumberUids(st) {
+  const rooms = [st.bossRoom, ...st.players.map((p) => p.room)].filter(Boolean);
+  let max = 1e9; const map = new Map();
+  for (const r of rooms) for (const x of [...(r.enemies || []), ...(r.drones || [])]) if (x.uid >= max) max = x.uid + 1;
+  const fix = (u) => { if (u == null || u >= 1e9) return u; if (!map.has(u)) map.set(u, max++); return map.get(u); };
+  for (const r of rooms) {
+    for (const e of r.enemies || []) { e.uid = fix(e.uid); if (e.tamedBy != null) e.tamedBy = fix(e.tamedBy); }
+    for (const d of r.drones || []) d.uid = fix(d.uid);
+    for (const k of Object.keys(r.perCombat || {})) { const m = /^mirror(\d+)$/.exec(k); if (m && Number(m[1]) < 1e9) { r.perCombat['mirror' + fix(Number(m[1]))] = r.perCombat[k]; delete r.perCombat[k]; } }
+    r.events = [];
+  }
+}
+function resumeGame() {
+  const sv = readSave(); if (!sv) return;
+  renumberUids(sv.state);
+  S.runXp = sv.runXp || 0; S.runStartLevel = sv.runStartLevel || P.passLevel(); S.runUnlocks = [];
+  if (sv.mode === 'host') { createParty(sv); return; }
+  S.mode = 'sp'; S.myId = sv.myId; S.state = sv.state; S.lastEv = S.state.evSeq;
+  resetUi(); S.screen = 'game'; S.snap = snapOf(S.state); render();
+}
+
+// ---------- esperienza del Pass ed effetti sonori, ricavati dai cambiamenti di stato ----------
+function beginRun() { S.runXp = 0; S.runUnlocks = []; S.runStartLevel = P.passLevel(); S.snap = snapOf(S.state); }
+function snapOf(st) {
+  const me = st && st.players.find((p) => p.id === S.myId); if (!me) return null;
+  const room = E.roomOf(st, me);
+  const key = st.phase === 'boss' ? 'boss' : (me.stage === 'room' && room ? `${st.ponte}-${me.done}-${room.mod}` : 'none');
+  const t = room && room.hs && room.hs[me.id];
+  return {
+    phase: st.phase, ponte: st.ponte, key, pv: me.pv, px: me.px, items: me.items.length, scint: me.scint, evo: me.evo,
+    combat: !!(room && E.inCombat(st, room)), pos: room && room.heroPos[me.id] ? room.heroPos[me.id].join(',') : '',
+    enemies: room ? Object.fromEntries(room.enemies.map((e) => [e.uid, { pv: e.pv, type: e.type, boss: !!e.boss }])) : {},
+    turn: t ? `${t.rid}:${t.phase}` : '',
+  };
+}
+const SFX_ORDER = ['victory', 'defeat', 'evolve', 'kill', 'hurt', 'hit', 'item', 'coin', 'spark', 'reward', 'heal', 'alarm', 'door', 'dice', 'step'];
+function observe() {
+  if (S.screen !== 'game' || !S.state) return;
+  const n = snapOf(S.state); const o = S.snap; S.snap = n;
+  if (!n || !o) return;
+  let xp = 0; const fx = new Set();
+  if (n.key === o.key && n.key !== 'none') {
+    for (const [uid, e] of Object.entries(o.enemies)) {
+      const now = n.enemies[uid];
+      if (!now) { if (!e.boss) { xp += ENEMIES[e.type] && ENEMIES[e.type].tier === 'elite' ? P.XP_RULES.elite : P.XP_RULES.minor; fx.add('kill'); } }
+      else if (now.pv < e.pv) fx.add('hit');
+    }
+    if (o.combat && !n.combat) { xp += P.XP_RULES.room; fx.add('reward'); }
+    if (!o.combat && n.combat) fx.add('alarm');
+    if (n.pos !== o.pos && n.pos && o.pos) fx.add('step');
+  } else if (n.key !== 'none' && n.key !== o.key) fx.add('door');
+  if (n.ponte > o.ponte) xp += P.XP_RULES.ponte * (n.ponte - o.ponte);
+  if (n.scint > o.scint) { xp += P.XP_RULES.spark * (n.scint - o.scint); fx.add('spark'); }
+  if (n.evo && !o.evo) { xp += P.XP_RULES.evolve; fx.add('evolve'); }
+  if (n.px > o.px) fx.add('coin');
+  if (n.items > o.items) fx.add('item');
+  if (n.pv > o.pv) fx.add('heal');
+  if (n.pv < o.pv && !S.anim) fx.add('hurt');
+  if (n.turn !== o.turn && n.turn.endsWith(':energy')) fx.add('dice');
+  if (n.phase !== o.phase && n.phase === 'won') { xp += P.XP_RULES.win + P.XP_RULES.boss; fx.clear(); fx.add('victory'); }
+  if (n.phase !== o.phase && n.phase === 'lost') { xp += P.XP_RULES.lose; fx.clear(); fx.add('defeat'); }
+  SFX_ORDER.filter((k) => fx.has(k)).slice(0, 2).forEach((k, i) => setTimeout(() => sfx(k), i * 120));
+  if (xp > 0) gainXp(xp);
+}
+function gainXp(xp) {
+  S.runXp += xp;
+  const got = P.addXp(xp);
+  const d = document.createElement('div'); d.className = 'xpfloat'; d.textContent = `+${xp} PE`;
+  document.body.appendChild(d); setTimeout(() => d.remove(), 1500);
+  if (got.length) {
+    S.runUnlocks.push(...got);
+    const last = got[got.length - 1];
+    setTimeout(() => sfx('levelup'), 350);
+    toast(`Pass livello ${last.level}! Sbloccato: ${last.reward.name}`);
+  }
+}
+// cosmetici di un giocatore (i miei dal Pass, quelli degli altri dal party)
+function cosOf(pid) {
+  const p = S.state && S.state.players.find((x) => x.id === pid);
+  if (pid === S.myId || S.mode === 'sp') return P.myCosmetics(p && p.hero);
+  const lp = S.lobby && S.lobby.players.find((x) => x.id === pid);
+  return (lp && lp.cos) || {};
+}
+function musicFor() {
+  if (S.screen === 'pass' && S.ui.preview) return S.ui.preview;
+  if (S.screen !== 'game' || !S.state) return 'tema';
+  const st = S.state;
+  if (st.phase === 'won' || st.phase === 'lost') return null;
+  if (st.phase === 'boss') return 'boss';
+  const me = myPlayer(); const room = me && E.roomOf(st, me);
+  if (room && E.inCombat(st, room)) return 'scontro';
+  return P.equipped('music').id;
+}
 
 // ---------- schermate ----------
 const STAT_LABEL = { vel: 'Velocità', att: 'Attacco', dif: 'Difesa', gitt: 'Gittata' };
@@ -188,10 +302,24 @@ function statRow(f, up) {
 function heroCard(id, sel, taken, takenBy) {
   const h = HEROES[id];
   return `<div class="hero-card ${sel ? 'sel' : ''} ${taken ? 'taken' : ''}" data-act="pick" data-id="${id}">
-    ${hasArt(id) ? `<div class="portrait" style="${portraitStyle(id)};--hc:${h.color}"></div>` : `<div class="avatar" style="background:${h.color}">${h.name[0]}</div>`}
+    ${hasArt(id) ? `<div class="portrait" style="${portraitStyle(id)};--hc:${h.color};${skinCss(id)}"></div>` : `<div class="avatar" style="background:${h.color}">${h.name[0]}</div>`}
     <div class="hname">${h.name}</div><div class="hrole">${h.animal} · ${h.role}${takenBy ? ' · ' + esc(takenBy) : ''}</div>
     ${statRow(h.base)}
   </div>`;
+}
+function skinCss(hero) { const sk = P.skinFor(hero); return sk ? `filter:${sk.filter}` : ''; }
+function xpBar() {
+  const li = P.levelInfo(P.passXp());
+  const pct = li.need ? Math.round((li.into / li.need) * 100) : 100;
+  return `<div class="xpbar"><span style="width:${pct}%"></span></div><div class="sub xpnum">${li.need ? `${li.into} / ${li.need} PE per il livello ${li.level + 1}` : 'Livello massimo raggiunto!'}</div>`;
+}
+function saveCard() {
+  const sv = readSave(); if (!sv) return '';
+  const p = sv.state.players.find((x) => x.id === sv.myId) || sv.state.players[0];
+  const where = sv.state.phase === 'boss' ? 'Ponte di comando' : 'Ponte ' + ['', 'I', 'II', 'III'][Math.min(3, sv.state.ponte)];
+  return `<div class="card savecard"><div class="kicker">Partita salvata</div>
+    <div class="row" style="justify-content:space-between;margin:6px 0 10px"><b>${esc(E.heroName(p))}</b><span class="sub">${where} · ${sv.mode === 'host' ? 'multigiocatore' : 'da solo'}</span></div>
+    <div class="row"><button class="btn primary" data-act="resume" style="flex:2">Continua partita</button><button class="btn small" data-act="drop-save" style="flex:1">Abbandona</button></div></div>`;
 }
 function heroDetail(id) {
   const h = HEROES[id];
@@ -203,15 +331,18 @@ function viewHome() {
     <div class="home-art"></div>
     <div class="logo">ZOONAUTI</div>
     <div class="tag">Dungeon crawler a dadi sull'Arca dei Precursori</div>
+    ${saveCard()}
     <div class="card stack">
       <label class="kicker" for="nm">Il tuo nome</label>
       <input id="nm" class="field" maxlength="16" value="${esc(S.name)}" placeholder="Nome" autocomplete="off">
+      <div class="sub">Titolo: <b class="titlebadge">${esc(P.equipped('title').name)}</b></div>
     </div>
-    <button class="btn primary" data-act="go-solo">Gioca da solo</button>
+    <button class="btn primary" data-act="go-solo">${readSave() ? 'Nuova partita da solo' : 'Gioca da solo'}</button>
     <button class="btn" data-act="go-host">Crea partita multigiocatore</button>
     <button class="btn" data-act="go-join">Unisciti con un codice</button>
     ${S.err ? `<div class="center" style="color:var(--rosso)">${esc(S.err)}</div>` : ''}
-    <div class="row"><button class="btn small" data-act="rules" style="flex:1">Come si gioca</button><button class="btn small" data-act="legend" style="flex:1">Legenda icone</button></div>
+    <div class="card passcard" data-act="pass"><div class="row" style="justify-content:space-between"><div><div class="kicker">Pass Zoonauta</div><div class="sub">Gratis · premi per sempre</div></div><div class="passlv">${P.passLevel()}<span>/100</span></div></div>${xpBar()}</div>
+    <div class="row"><button class="btn small" data-act="rules" style="flex:1">Come si gioca</button><button class="btn small" data-act="legend" style="flex:1">Legenda</button><button class="btn small" data-act="settings" style="flex:1">Audio</button></div>
   </div>`;
 }
 function viewSoloPick() {
@@ -238,7 +369,7 @@ function viewLobby() {
   return `<div class="stack">
     <div class="row" style="justify-content:space-between"><button class="btn small" data-act="home">‹ Esci</button><div class="kicker">Party</div><span></span></div>
     <div class="card center"><div class="sub">Codice da condividere</div><div class="partycode">${esc(S.code)}</div></div>
-    <div class="plist">${L.players.map((p) => `<div class="pitem"><span>${esc(p.name)}${p.id === PID ? ' (tu)' : ''}</span><span class="muted">${p.hero ? HEROES[p.hero].name : 'sceglie…'}</span></div>`).join('')}</div>
+    <div class="plist">${L.players.map((p) => `<div class="pitem"><span>${esc(p.name)}${p.id === PID ? ' (tu)' : ''}<br><span class="sub">${esc((p.cos && p.cos.title) || 'Zoonauta')} · Pass ${(p.cos && p.cos.level) || 1}</span></span><span class="muted">${p.hero ? HEROES[p.hero].name : 'sceglie…'}</span></div>`).join('')}</div>
     <div class="kicker">Scegli il tuo eroe</div>
     <div class="heroes">${Object.keys(HEROES).map((id) => { const t = takenBy(id); return heroCard(id, me && me.hero === id, !!t, t && t.name); }).join('')}</div>
     ${me && me.hero ? heroDetail(me.hero) : ''}
@@ -248,7 +379,8 @@ function viewLobby() {
 
 // ---------- dadi ----------
 const PIPS = { 1: [[12, 12]], 2: [[7, 7], [17, 17]], 3: [[7, 7], [12, 12], [17, 17]], 4: [[7, 7], [17, 7], [7, 17], [17, 17]], 5: [[7, 7], [17, 7], [12, 12], [7, 17], [17, 17]], 6: [[7, 6], [17, 6], [7, 12], [17, 12], [7, 18], [17, 18]] };
-function dieSvg(n, fill = '#EEF2F7', pip = '#0E1626') {
+function dieSvg(n, fill, pip) {
+  const dc = P.equipped('dice'); fill = fill || dc.fill; pip = pip || dc.pip;
   return `<svg viewBox="0 0 24 24" class="die"><rect x="1" y="1" width="22" height="22" rx="5" fill="${fill}"/>${(PIPS[n] || []).map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.2" fill="${pip}"/>`).join('')}</svg>`;
 }
 
@@ -270,12 +402,12 @@ function viewGame() {
   else main = viewWait(me);
   return `<div class="topbar">
       <div data-act="sheet" style="cursor:pointer"><div class="title-sm">${E.heroName(me)}</div><div class="sub">${ponte}${st.phase === 'explore' ? ' · Modulo ' + Math.min(me.done + 1, 3) + '/3' : ''}</div></div>
-      <div class="hud">${chips(me)}<button class="chip help" data-act="legend" aria-label="Legenda">?</button></div>
+      <div class="hud">${chips(me)}<button class="chip help" data-act="legend" aria-label="Legenda">?</button><button class="chip help" data-act="menu" aria-label="Menu">≡</button></div>
     </div>
     ${main}
     ${viewParty()}
     <div class="log" id="log">${st.log.slice(-40).map((l) => `<div class="${l.pid === S.myId ? 'mine' : ''}">${esc(l.t)}</div>`).join('')}</div>
-    ${S.anim ? '' : viewModal(me)}`;
+    ${S.anim && !['menu', 'settings', 'rules', 'legend', 'sheet'].includes(S.ui.modal) ? '' : viewModal(me)}`;
 }
 function viewEnd() {
   const won = S.state.phase === 'won';
@@ -283,15 +415,19 @@ function viewEnd() {
     <div class="kicker">${won ? 'Missione compiuta' : 'Missione fallita'}</div>
     <h1 style="color:${won ? 'var(--cyan)' : 'var(--rosso)'}">${won ? 'Vittoria!' : 'Sconfitta'}</h1>
     <div class="muted">${won ? 'Il Boss è caduto e l\'Arca è vostra.' : 'L\'Arca ha avuto la meglio. Riprova con un nuovo percorso.'}</div>
+    <div class="card passend"><div class="kicker">Pass Zoonauta</div><div class="bigxp">+${S.runXp} PE</div>
+      <div class="sub" style="margin-bottom:6px">Livello ${S.runStartLevel} → <b>${P.passLevel()}</b></div>${xpBar()}
+      ${S.runUnlocks.length ? `<div class="kicker" style="margin-top:10px">Premi sbloccati</div>${S.runUnlocks.map((u) => `<div class="prow got">${rewardIcon(u.reward)}<div><b>${esc(u.reward.name)}</b><div class="sub">Livello ${u.level} · ${P.CAT_LABEL[u.reward.cat]}</div></div></div>`).join('')}` : ''}
+    </div>
     <div class="log" style="text-align:left">${S.state.log.slice(-12).map((l) => `<div>${esc(l.t)}</div>`).join('')}</div>
-    <button class="btn primary" data-act="home">Torna al menu</button>
+    <div class="row"><button class="btn" data-act="pass" style="flex:1">Vai al Pass</button><button class="btn primary" data-act="home" style="flex:1">Torna al menu</button></div>
   </div>`;
 }
 function viewParty() {
   if (S.state.players.length < 2) return '';
-  return `<div class="party">${S.state.players.filter((p) => p.id !== S.myId).map((p) => {
+  return `<div class="party">${S.mode === 'host' ? `<div class="sub" style="margin-bottom:4px">Codice partita: <b class="partycode-sm">${esc(S.code)}</b></div>` : ''}${S.state.players.filter((p) => p.id !== S.myId).map((p) => {
     const where = S.state.phase === 'boss' ? 'nello scontro finale' : p.stage === 'room' ? (p.room && p.room.inCombat ? 'combatte: ' : 'esplora: ') + (p.room ? p.room.name : '') : p.stage === 'choose' ? 'sceglie la stanza' : 'all\'Ascensore';
-    return `<div class="pp"><span><b>${esc(p.name)}</b> · ${E.heroName(p)}</span><span class="muted">♥ ${p.pv} · ${where}</span></div>`;
+    return `<div class="pp"><span><b>${esc(p.name)}</b> · ${E.heroName(p)}<br><span class="sub">${esc(cosOf(p.id).title || 'Zoonauta')}</span></span><span class="muted">♥ ${p.pv} · ${where}</span></div>`;
   }).join('')}</div>`;
 }
 function modMini(m) {
@@ -337,8 +473,8 @@ function figureHtml(room, c) {
   const flash = S.anim ? S.anim.flash : {};
   for (const [pid, pos] of Object.entries(room.heroPos)) if (pos[0] === c[0] && pos[1] === c[1]) {
     const p = st.players.find((x) => x.id === pid);
-    const face = hasArt(p.hero);
-    return `<div class="fig hero ${face ? 'face' : ''} ${pid === S.myId ? 'me' : ''} ${flash['h' + pid] ? 'hurt' : ''}" style="background-color:${HEROES[p.hero].color};${face ? faceStyle(p.hero) : ''};--hc:${HEROES[p.hero].color}">${face ? '' : HEROES[p.hero].name[0]}<span class="pv">${p.pv}</span></div>`;
+    const face = hasArt(p.hero); const cos = cosOf(pid); const fr = cos.frame;
+    return `<div class="fig hero ${face ? 'face' : ''} ${pid === S.myId ? 'me' : ''} ${fr ? 'fr' : ''} ${fr && fr.anim ? 'fa-' + fr.anim : ''} ${flash['h' + pid] ? 'hurt' : ''}" style="background-color:${HEROES[p.hero].color};--hc:${HEROES[p.hero].color};${fr ? '--fc:' + fr.color : ''}">${face ? `<span class="face-img" style="${faceStyle(p.hero)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : HEROES[p.hero].name[0]}<span class="pv">${p.pv}</span></div>`;
   }
   const e = room.enemies.find((x) => { const q = enemyPos(x); return q[0] === c[0] && q[1] === c[1] && !enemyHidden(x); });
   if (e) {
@@ -407,7 +543,7 @@ function viewRoom(me) {
   else if (t && t.phase === 'energy') panel = energyPanel(me, room, t);
   else if (t) panel = actPanel(me, room, t);
   return `<div class="row" style="justify-content:space-between"><div class="kicker">${esc(room.name)}</div><div class="sub">${combat ? (st.phase === 'boss' ? 'Round ' + room.round : 'Turno ' + room.round) : 'Stanza libera'}</div></div>
-    <div class="board-wrap"><div class="board">${cells}</div></div>
+    <div class="board-wrap"><div class="board" style="${P.equipped('board').color ? 'background:' + P.equipped('board').color : ''}">${cells}</div></div>
     ${panel}
     ${combat ? enemyList(room) : ''}
     ${roomLegend(room)}`;
@@ -510,6 +646,7 @@ function stepAnim() {
   const nm = en ? (en.boss ? BOSSES[en.bossId].name.split(',')[0] : ENEMIES[en.type].name) : 'Nemico';
   const pname = (pid) => { const p = S.state.players.find((x) => x.id === pid); return p ? p.name : ''; };
   let wait = 600;
+  sfx({ move: 'enemyStep', atk: 'enemyAtk', dmg: 'hurt', spawn: 'alarm' }[ev.t] || '');
   if (ev.t === 'move') { a.pos[ev.uid] = ev.to; a.text = `${nm} si muove.`; }
   else if (ev.t === 'spawn') { a.hidden = a.hidden.filter((u) => u !== ev.uid); a.text = `Compare ${nm}!`; }
   else if (ev.t === 'skip') { a.text = `${nm} salta il turno.`; wait = 500; }
@@ -544,7 +681,23 @@ function viewModal(me) {
   if (m === 'heal-target') return modal(`<div class="kicker">Chi vuoi curare?</div>${S.state.players.filter((p) => !p.ko).map((p) => `<div class="item"><div class="iname">${esc(p.name)} · ${E.heroName(p)}</div><button class="btn small primary" data-act="heal-to" data-id="${esc(p.id)}">♥ ${p.pv}</button></div>`).join('')}<button class="btn" data-act="close" style="width:100%;margin-top:12px">Annulla</button>`);
   if (m === 'rules') return modal(viewRules());
   if (m === 'legend') return modal(viewLegend());
+  if (m === 'settings') return modal(viewSettings());
+  if (m === 'menu') return modal(`<div class="kicker">Pausa</div><div class="stack" style="margin-top:10px">
+    <button class="btn primary" data-act="close">Riprendi</button>
+    <button class="btn" data-act="settings">Audio</button>
+    <button class="btn" data-act="rules">Guida al gioco</button>
+    <button class="btn" data-act="legend">Legenda icone</button>
+    <button class="btn warn" data-act="to-menu">${S.mode === 'client' ? 'Esci dalla partita' : 'Salva ed esci al menu'}</button>
+    ${S.mode === 'host' ? '<div class="sub">Gli altri giocatori verranno scollegati: potrai riprendere la partita dal menu con un nuovo codice.</div>' : ''}</div>`);
   return '';
+}
+function viewSettings() {
+  const a = audioPrefs();
+  const slider = (id, label, v) => `<label class="setrow"><span>${label}</span><input type="range" id="${id}" min="0" max="100" value="${Math.round(v * 100)}"></label>`;
+  return `<div class="kicker">Audio</div>
+    ${slider('vol-music', 'Musica', a.music)}${slider('vol-sfx', 'Effetti', a.sfx)}
+    <div class="sub">Brano di esplorazione: <b>${esc(TRACKS[P.equipped('music').id].name)}</b>. Altri brani si sbloccano con il Pass Zoonauta.</div>
+    <button class="btn primary" data-act="close" style="width:100%;margin-top:12px">Fatto</button>`;
 }
 const modal = (inner, closable = true) => `<div class="modal-bg" data-act="${closable ? 'close-bg' : 'noop'}"><div class="modal">${inner}</div></div>`;
 function viewBag(me) {
@@ -567,7 +720,7 @@ function viewBag(me) {
 function viewSheet(me) {
   const h = HEROES[me.hero]; const f = E.heroForm(me);
   const ups = Object.entries(me.up).filter(([, v]) => v).map(([k, v]) => `${STAT_LABEL[k]} +${v}`).join(', ');
-  return `${hasArt(me.hero) ? `<div class="portrait big" style="${portraitStyle(me.hero)};--hc:${h.color}"></div>` : ''}<div class="kicker">${me.evo ? 'Forma evoluta' : 'Forma base'}</div><h2 style="margin:4px 0 8px">${E.heroName(me)}</h2>
+  return `${hasArt(me.hero) ? `<div class="portrait big" style="${portraitStyle(me.hero)};--hc:${h.color};${skinCss(me.hero)}"></div>` : ''}<div class="kicker">${me.evo ? 'Forma evoluta' : 'Forma base'}</div><h2 style="margin:4px 0 8px">${E.heroName(me)}</h2>
     ${statRow(f, me.up)}
     ${ups ? `<p class="sub">Potenziamenti: ${ups}.</p>` : ''}
     <p><b style="color:var(--cyan)">${f.ability.name}</b> (una volta per turno, 1 Ossigeno): ${f.ability.text}</p>
@@ -677,6 +830,52 @@ function viewRules() {
     <div class="row"><button class="btn" data-act="rule-prev" style="flex:1" ${n === 0 ? 'disabled' : ''}>‹ Indietro</button>${n < GUIDE.length - 1 ? '<button class="btn primary" data-act="rule-next" style="flex:1">Avanti ›</button>' : '<button class="btn primary" data-act="close" style="flex:1">Ho capito!</button>'}</div>`;
 }
 
+// ---------- Pass Zoonauta ----------
+const NOTE = '<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12" fill="none" stroke="#B794F6" stroke-width="2.2" stroke-linejoin="round"/><circle cx="7" cy="18" r="3" fill="#B794F6"/><circle cx="17" cy="16" r="3" fill="#B794F6"/></svg>';
+const STAR = '<svg viewBox="0 0 24 24"><path d="M12 2l3 7 7 .6-5.4 4.7L18.2 22 12 18.1 5.8 22l1.6-7.7L2 9.6 9 9z" fill="#F2C94C" stroke="#7A4A00" stroke-width="1.2"/></svg>';
+function rewardIcon(r) {
+  if (!r) return '';
+  let inner = '';
+  if (r.cat === 'dice') inner = dieSvg(5, r.fill, r.pip);
+  else if (r.cat === 'frame') inner = `<span class="rf ${r.anim ? 'fa-' + r.anim : ''}" style="--fc:${r.color || '#E6EDF5'}"></span>`;
+  else if (r.cat === 'board') inner = `<span class="rb" style="background:${r.color || '#57D5E6'}"><i></i><i></i><i></i><i></i></span>`;
+  else if (r.cat === 'music') inner = NOTE;
+  else if (r.cat === 'skin') inner = S.art && r.hero !== '*' ? `<span class="rs" style="${faceStyle(r.hero)};filter:${r.filter}"></span>` : `<span class="rs" style="background:#F2C94C;filter:${r.filter}"></span>`;
+  else if (r.cat === 'legend') inner = STAR;
+  else inner = '<span class="rt">Aa</span>';
+  return `<div class="ricon">${inner}</div>`;
+}
+function viewPass() {
+  const lv = P.passLevel(); const tab = S.ui.passTab || 'track';
+  const head = `<div class="row" style="justify-content:space-between"><button class="btn small" data-act="pass-back">‹ Indietro</button><div class="kicker">Pass Zoonauta</div><span></span></div>
+    <div class="card passhead"><div class="row" style="justify-content:space-between;align-items:flex-end"><div><div class="sub">Livello</div><div class="passlv big">${lv}<span>/100</span></div></div><div class="sub" style="text-align:right">Gratuito<br>I premi restano tuoi per sempre</div></div>${xpBar()}</div>
+    <div class="tabs"><button class="btn small ${tab === 'track' ? 'active' : ''}" data-act="pass-tab" data-tab="track">Percorso</button><button class="btn small ${tab === 'coll' ? 'active' : ''}" data-act="pass-tab" data-tab="coll">Collezione</button><button class="btn small ${tab === 'how' ? 'active' : ''}" data-act="pass-tab" data-tab="how">Come salire</button></div>`;
+  if (tab === 'how') {
+    const R = P.XP_RULES;
+    const rows = [['Sconfiggi un nemico', R.minor + ' PE'], ['Sconfiggi un nemico d\'élite', R.elite + ' PE'], ['Ripulisci una stanza', R.room + ' PE'], ['Sali di Ponte', R.ponte + ' PE'], ['Ottieni una Scintilla', R.spark + ' PE'], ['Evolvi il tuo eroe', R.evolve + ' PE'], ['Sconfiggi il Boss e vinci', (R.win + R.boss) + ' PE'], ['Partita persa (consolazione)', R.lose + ' PE']];
+    return `<div class="stack">${head}<div class="card">${rows.map(([a, b]) => `<div class="pitem"><span>${a}</span><b>${b}</b></div>`).join('')}
+      <p class="sub" style="margin-top:10px">Ogni livello chiede più PE del precedente: dal livello 1 al 2 servono ${P.needFor(1)} PE, dal 99 al 100 ne servono ${P.needFor(99)}. Per il livello 100 servono ${P.XP_TOTAL_MAX.toLocaleString('it-IT')} PE in tutto: è una sfida per i veri Zoonauti.</p>
+      <p class="sub">I premi sono salvati su questo telefono.</p></div></div>`;
+  }
+  if (tab === 'coll') {
+    const own = P.owned();
+    const section = (cat, label, list, hero) => `<div class="lg-group">${label}</div><div class="collgrid">${list.map((r) => {
+      const on = cat === 'skin' ? (P.skinFor(hero) || {}).id === r.id : P.equipped(cat).id === r.id;
+      return `<div class="coll ${on ? 'on' : ''}" data-act="equip-cos" data-cat="${cat}" data-id="${r.id}" ${hero ? `data-hero="${hero}"` : ''}>${rewardIcon(cat === 'skin' ? { ...r, hero } : r)}<span>${esc(r.name.replace(/^(Dadi|Cornice|Tabellone|Brano:) /, ''))}</span></div>`;
+    }).join('')}</div>`;
+    let html = section('title', 'Titoli', own.title) + section('dice', 'Dadi', own.dice) + section('frame', 'Cornici della pedina', own.frame) + section('board', 'Tabelloni', own.board) + section('music', 'Musica di esplorazione', own.music);
+    for (const h of Object.keys(HEROES)) { const list = P.skinsFor(h); if (list.length) html += section('skin', 'Varianti di ' + HEROES[h].name + ' (tocca di nuovo per togliere)', list, h); }
+    if (!own.skin.length) html += '<p class="sub">Le varianti degli eroi si sbloccano dal livello 10.</p>';
+    return `<div class="stack">${head}<div class="card">${html}</div></div>`;
+  }
+  const rows = [];
+  for (let L = 2; L <= P.MAX_LEVEL; L++) {
+    const r = P.REWARDS[L]; const got = L <= lv;
+    rows.push(`<div class="prow ${got ? 'got' : 'locked'} ${L === lv + 1 ? 'next' : ''} ${r.cat === 'legend' || L % 10 === 0 ? 'big' : ''}" id="pl${L}"><div class="plv">${L}</div>${rewardIcon(r)}<div style="flex:1"><b>${esc(r.name)}</b><div class="sub">${P.CAT_LABEL[r.cat]}${got ? ' · sbloccato' : ''}</div></div>${r.cat === 'music' ? `<button class="btn small" data-act="preview" data-id="${r.id}">${S.ui.preview === r.id ? '■' : '▶'}</button>` : ''}${got ? '' : '<span class="lock">🔒</span>'}</div>`);
+  }
+  return `<div class="stack">${head}<div class="ptrack">${rows.join('')}</div></div>`;
+}
+
 // ---------- render ----------
 function render() {
   let html = '';
@@ -688,11 +887,21 @@ function render() {
     case 'lobby': html = viewLobby(); break;
     case 'loading': html = '<div class="center muted" style="padding-top:30vh">Connessione in corso…</div>'; break;
     case 'game': html = viewGame(); break;
+    case 'pass': html = viewPass(); break;
     default: html = viewHome();
   }
   if (S.screen !== 'game' && S.ui.modal === 'rules') html += modal(viewRules());
   if (S.screen !== 'game' && S.ui.modal === 'legend') html += modal(viewLegend());
+  if (S.screen !== 'game' && S.ui.modal === 'settings') html += modal(viewSettings());
+  if (S.ui.modal === 'drop') html += modal(`<div class="kicker">Abbandonare la partita?</div><p>La partita salvata verrà cancellata. L'esperienza del Pass già guadagnata resta tua.</p><div class="row"><button class="btn warn" data-act="drop-yes" style="flex:1">Abbandona</button><button class="btn" data-act="close" style="flex:1">Annulla</button></div>`);
+  observe();
+  autosave();
+  music(musicFor());
   app.innerHTML = html;
+  for (const [id, k] of [['vol-music', 'music'], ['vol-sfx', 'sfx']]) {
+    const r = document.getElementById(id); if (r) r.addEventListener('input', () => setAudioPrefs({ [k]: Number(r.value) / 100 }));
+  }
+  if (S.screen === 'pass' && S.ui.passScroll) { S.ui.passScroll = false; const el = document.getElementById('pl' + Math.min(100, P.passLevel() + 1)); if (el) el.scrollIntoView({ block: 'center' }); }
   const log = document.getElementById('log'); if (log) log.scrollTop = log.scrollHeight;
   const nm = document.getElementById('nm'); if (nm) nm.addEventListener('input', () => { S.name = nm.value; store.set('zoo_name', nm.value); });
   const cd = document.getElementById('code'); if (cd) cd.addEventListener('input', () => { S.code = cd.value.toUpperCase(); });
@@ -700,10 +909,12 @@ function render() {
 
 // ---------- tocchi ----------
 app.addEventListener('click', (ev) => {
+  unlockAudio();
   const el = ev.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
+  if (act !== 'cell' && act !== 'close-bg' && act !== 'noop') sfx('click');
   if ((act === 'close-bg' || act === 'noop') && ev.target !== el) return;
-  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules', 'legend', 'rule-next', 'rule-prev'].includes(act)) return;
+  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules', 'legend', 'rule-next', 'rule-prev', 'menu', 'settings', 'to-menu'].includes(act)) return;
   handle(act, el.dataset);
 });
 function setMode(m) { S.ui.mode = m; S.ui.sel = []; render(); }
@@ -717,6 +928,17 @@ function handle(act, ds) {
     case 'rule-next': S.ui.rulePage = (S.ui.rulePage || 0) + 1; return render();
     case 'rule-prev': S.ui.rulePage = Math.max(0, (S.ui.rulePage || 0) - 1); return render();
     case 'go-solo': S.screen = 'solo'; S.err = ''; return render();
+    case 'resume': return resumeGame();
+    case 'drop-save': S.ui.modal = 'drop'; return render();
+    case 'drop-yes': store.del(SAVE_KEY); S.ui.modal = null; return render();
+    case 'settings': S.ui.modal = 'settings'; return render();
+    case 'menu': S.ui.modal = 'menu'; return render();
+    case 'to-menu': autosave(); S.ui.modal = null; return backHome();
+    case 'pass': S.ui.modal = null; S.screen = 'pass'; S.ui.passTab = S.ui.passTab || 'track'; S.ui.passScroll = true; return render();
+    case 'pass-tab': S.ui.passTab = ds.tab; S.ui.passScroll = ds.tab === 'track'; return render();
+    case 'pass-back': S.ui.preview = null; S.screen = S.state && S.state.phase !== 'won' && S.state.phase !== 'lost' ? 'game' : 'home'; if (S.screen === 'home') backHome(); return render();
+    case 'preview': S.ui.preview = S.ui.preview === ds.id ? null : ds.id; return render();
+    case 'equip-cos': P.equip(ds.cat, ds.id, ds.hero); sfx('reward'); return render();
     case 'go-host': return createParty();
     case 'go-join': S.screen = 'join'; S.err = ''; return render();
     case 'join': return joinWithCode(S.code);
