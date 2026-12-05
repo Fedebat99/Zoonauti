@@ -34,12 +34,14 @@ function bot(s, p) {
     }
     return { type: 'answer', yes: false };
   }
+  if (!p.evo && p.scint >= 4 && (s.phase !== 'boss' || isMyTurn(s, p))) return { type: 'evolve' };
   if (s.phase === 'explore' && p.stage === 'choose') return { type: 'choose', mod: p.choices[0] };
   if (s.phase === 'explore' && p.stage === 'wait') return null;
   const room = roomOf(s, p); if (!room) return null;
   if (s.phase === 'boss' && !isMyTurn(s, p)) return null;
   if (!inCombat(s, room)) {
-    const objs = Object.entries(room.objects).filter(([, v]) => 'CHOEP'.includes(v));
+    const hasKey = p.items.some((x) => x.id === 'chiave') || p.hero === 'gekk';
+    const objs = Object.entries(room.objects).filter(([, v]) => 'CHOEPK'.includes(v) || (v === 'L' && hasKey));
     const r = reachable(s, p, room, null);
     for (const [k] of objs) if (r[k] != null) return { type: 'move', to: k.split(',').map(Number) };
     const f = heroForm(p);

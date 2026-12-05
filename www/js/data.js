@@ -69,11 +69,11 @@ export const HEROES = {
     name: 'Gekk', animal: 'Geco', role: 'Ingegnere', color: '#6E93D6',
     base: { pv: 5, vel: 1, att: 1, dif: 1, gitt: 2,
       ability: { id: 'drone', name: 'Drone', text: 'Schieri un drone (1 PV) entro 2 caselle o sposti il tuo fino a 3; poi ogni tuo drone infligge 1 danno a un nemico adiacente. I droni bloccano i nemici, che li attaccano solo se non arrivano a un eroe.' },
-      talent: { name: 'Scassinatore', text: 'Apri gli scrigni sigillati senza tirare.' },
+      talent: { name: 'Scassinatore', text: 'Apri gli scrigni sigillati anche senza la Chiave.' },
       spark: 'Il tuo drone sconfigge un nemico.' },
     evo: { name: 'Gekk Draco-mech', pv: 7, vel: 1, att: 2, dif: 2, gitt: 3,
       ability: { id: 'drone', name: 'Stormo', text: 'Fino a 2 droni da 2 PV: ne schieri o sposti uno, poi ognuno infligge 1 danno.' },
-      talent: { name: 'Scassinatore', text: 'Apri gli scrigni sigillati senza tirare.' } },
+      talent: { name: 'Scassinatore', text: 'Apri gli scrigni sigillati anche senza la Chiave.' } },
   },
   brann: {
     name: 'Brann', animal: 'Corvo', role: 'Contrabbandiere', color: '#A9B4C6',
@@ -119,7 +119,7 @@ export const BOSSES = {
 };
 
 // griglie: righe 0 (alto) .. 4 (ingresso). R/N/G artigli, C scrigno, L sigillato, H kit, O bombola,
-// E gemma, M mercante, P prigioniero, A altare, Z trappola, T terminale, X ostacolo, D difficile, V contaminata, W muro
+// E gemma, M mercante, P prigioniero, A altare, Z trappola, X ostacolo, D difficile, V contaminata, W muro
 const g = (o) => o;
 const col = (c) => [0, 1, 2, 3, 4].map((r) => [c, r]);
 export const MODULES = [
@@ -127,10 +127,10 @@ export const MODULES = [
   { id: 'condotto', name: 'Condotto di aerazione', grid: g({ R: [[2, 0]], O: [[1, 1]], W: [...col(0), ...col(4)] }) },
   { id: 'hangar', name: 'Hangar secondario', grid: g({ R: [[1, 0]], N: [[3, 0]], X: [[1, 2], [3, 2]], C: [[2, 1]] }) },
   { id: 'laboratorio', name: 'Laboratorio abbandonato', grid: g({ R: [[1, 0]], N: [[4, 1]], X: [[2, 2]], L: [[0, 0]], H: [[4, 3]] }), lootBonus: true },
-  { id: 'macchine', name: 'Sala macchine', grid: g({ R: [[0, 0]], N: [[4, 0]], X: [[2, 1], [1, 2], [3, 2]], T: [[4, 2]], E: [[2, 0]] }) },
+  { id: 'macchine', name: 'Sala macchine', grid: g({ R: [[0, 0]], N: [[4, 0]], X: [[2, 1], [1, 2], [3, 2]], E: [[2, 0]] }) },
   { id: 'serra', name: 'Serra aliena', grid: g({ R: [[1, 0]], N: [[3, 0]], D: [[0, 2], [1, 2], [2, 1], [3, 2], [4, 2], [2, 3]], H: [[2, 2]] }) },
   { id: 'geode', name: 'Geode madre', grid: g({ R: [[2, 0]], N: [[0, 1]], G: [[4, 1]], X: [[1, 1], [3, 1], [1, 3], [3, 3]], E: [[0, 0], [4, 0]] }), crystalDif: true },
-  { id: 'osservazione', name: 'Ponte di osservazione', grid: g({ R: [[2, 0]], T: [[0, 2]], O: [[4, 1]] }), rangeBonus: true },
+  { id: 'osservazione', name: 'Ponte di osservazione', grid: g({ R: [[2, 0]], E: [[0, 2]], O: [[4, 1]] }), rangeBonus: true },
   { id: 'caccia', name: 'Campo di caccia', grid: g({ R: [[0, 0]], N: [[4, 0]], X: [[2, 1], [2, 3]], Z: [[1, 2], [3, 2]], C: [[2, 0]] }) },
   { id: 'nido', name: 'Nido vetrificato', grid: g({ R: [[1, 0]], N: [[3, 0]], V: [[0, 2], [2, 2], [4, 2]], E: [[2, 0]] }) },
   { id: 'armeria', name: 'Armeria', grid: g({ R: [[2, 0]], C: [[0, 0], [4, 0]], X: [[1, 1], [3, 1]] }) },
@@ -143,13 +143,13 @@ export const MODULES = [
   { id: 'celle', name: 'Celle criogeniche', grid: g({ R: [[3, 0]], P: [[1, 0]], X: [[1, 1], [3, 1]] }) },
   { id: 'altare', name: 'Altare dei Precursori', grid: g({ R: [[0, 0]], N: [[4, 0]], A: [[2, 1]], Z: [[2, 3]] }) },
 ];
-export const BOSS_ROOM = { id: 'comando', name: 'Ponte di comando', grid: g({ R: [[2, 0]], N: [[0, 1]], G: [[4, 1]], X: [[1, 2], [3, 2]], T: [[0, 0], [4, 0]] }) };
+export const BOSS_ROOM = { id: 'comando', name: 'Ponte di comando', grid: g({ R: [[2, 0]], N: [[0, 1]], G: [[4, 1]], X: [[1, 2], [3, 2]] }) };
 
 export const ITEMS = {
   blaster: { name: 'Blaster a impulsi', type: 'arma', text: 'Gittata +2.', value: 2 },
   lama: { name: 'Lama al plasma', type: 'arma', text: 'Attacco +1.', value: 3 },
   artigli: { name: 'Artigli d\'Etere', type: 'arma', text: 'Il primo danno di ogni turno ti costa 1 Attacco in meno.', value: 2 },
-  scudo: { name: 'Scudo energetico', type: 'corazza', text: 'Esaurisci: annulla tutti i danni di un turno nemico.', value: 3 },
+  scudo: { name: 'Scudo energetico', type: 'corazza', text: 'Annulla tutti i danni di un turno nemico, poi si consuma e sparisce dallo zaino.', value: 3 },
   eso: { name: 'Esoscheletro', type: 'corazza', text: 'Difesa +1.', value: 3 },
   jetpack: { name: 'Jetpack', type: 'corazza', text: 'Velocità +1 e Volante.', value: 2 },
   stim: { name: 'Stim medico', type: 'consumabile', text: 'Recuperi 2 PV.', value: 1 },
@@ -158,7 +158,8 @@ export const ITEMS = {
   bombola: { name: 'Bombola d\'ossigeno', type: 'consumabile', text: 'Ossigeno +3.', value: 1 },
   granata: { name: 'Granata sonica', type: 'consumabile', text: '1 danno a un nemico entro 3 caselle e a quelli adiacenti a lui (2 ai Cristallidi).', value: 2 },
   cristallo: { name: 'Cristallo dei Precursori', type: 'artefatto', text: 'Se andresti KO resti a 1 PV, poi si scarta.', value: 3 },
-  occhio: { name: 'Occhio del Vuoto', type: 'artefatto', text: 'Esaurisci: ritira tutti i dadi Energia.', value: 2 },
+  occhio: { name: 'Occhio del Vuoto', type: 'artefatto', text: 'Ritira tutti i dadi Energia, poi si consuma e sparisce dallo zaino.', value: 2 },
+  chiave: { name: 'Chiave dello scrigno', type: 'chiave', text: 'Apre uno scrigno sigillato: entra nella sua casella. Non occupa posto nello zaino.', value: 0 },
   esca: { name: 'Esca dei Venatori!', type: 'trappola', text: 'Compare un Trappolatore. Poi peschi un altro Reperto.', value: 0 },
 };
 export const ITEM_DECK = ['blaster', 'lama', 'lama', 'artigli', 'scudo', 'scudo', 'eso', 'jetpack', 'stim', 'stim', 'nano', 'siero', 'bombola', 'bombola', 'granata', 'cristallo', 'occhio', 'esca'];
@@ -180,15 +181,15 @@ export const ALARMS = [
 
 export const SYMBOLS = {
   C: 'Scrigno: entra per pescare un Reperto',
-  L: 'Scrigno sigillato: da adiacente, 4+ = 2 Reperti',
-  H: 'Kit medico: +2 PV e ricarichi i Reperti',
+  L: 'Scrigno sigillato: entra con la Chiave per 2 Reperti',
+  K: 'Chiave: raccoglila per aprire lo scrigno sigillato',
+  H: 'Kit medico: +2 PV e ripari l\'arma',
   O: 'Bombola: Ossigeno +2',
   E: 'Gemma: +1 PX',
   M: 'Mercante: compra e vendi (senza nemici)',
   P: 'Prigioniero: 1–2 nemico, 3–6 PX e Reperto',
   A: 'Altare: 2 PV per 1 Scintilla',
   Z: 'Trappola: 1–2 = 1 danno',
-  T: 'Terminale: da adiacente, un nemico salta il turno',
   X: 'Ostacolo', D: 'Terreno difficile (+2 Velocità)', V: 'Contaminata: Contagio a inizio turno', W: 'Muro',
 };
 
