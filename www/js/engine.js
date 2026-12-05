@@ -612,7 +612,7 @@ function exitRoom(s, p) {
 function checkElevator(s) {
   if (!s.players.every((x) => x.stage === 'wait')) return;
   for (const p of s.players) {
-    p.oss = OXYGEN_PER_DECK; p.pv = pvMax(p); p.done = 0;
+    p.oss = OXYGEN_PER_DECK; p.done = 0;
     spark(s, p, 'Ascensore', true);
   }
   s.ponte++;

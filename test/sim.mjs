@@ -1,7 +1,7 @@
 // Simulazione di molte partite con giocatori automatici, per controllare regole e bilanciamento.
 // Uso: N=400 P=2 H=ursa node test/sim.mjs
 import { newGame, apply, roomOf, reachable, heroStats, attackTargets, isMyTurn, K, dist, rng, heroForm, heroTotals, attackCost, pvMax, inCombat, los } from '../www/js/engine.js';
-import { STAT_MAX } from '../www/js/data.js';
+import { STAT_MAX, ENEMIES } from '../www/js/data.js';
 const heroes = ['ursa', 'rakka', 'vex', 'kiro', 'strix', 'pell', 'gekk', 'brann'];
 
 const okFrom = (s, room, st, c, e) => rng(c, e.pos) <= (e.boss && s.bossId === 'sssyra' && room.phase2 ? Math.min(3, st.gitt) : st.gitt) && los(room, c, e.pos);
@@ -110,12 +110,15 @@ function bot(s, p) {
 
 let results = { won: 0, lost: 0, stuck: 0 }; const errors = {}; const deaths = {}; const byN = {}; const perHero = {};
 const N = Number(process.env.N || 400), FIX = process.env.P ? Number(process.env.P) : null;
-let turns = 0;
+let turns = 0; const XPR = { minor: 15, elite: 25, room: 30, ponte: 80, evolve: 100, spark: 10, win: 500, lose: 40, boss: 250 };
+const xpWin = [], xpLose = [];
+function xsnap(s) { const p = s.players[0]; const room = roomOf(s, p); return { ponte: s.ponte, scint: p.scint, evo: p.evo, combat: !!(room && inCombat(s, room)), key: room ? (s.phase === 'boss' ? 'b' : s.ponte + '-' + p.done + '-' + room.mod) : '', en: room ? Object.fromEntries(room.enemies.map((e) => [e.uid, e])) : {} }; }
+function xdiff(o, n) { let x = 0; if (o.key && o.key === n.key) { for (const [u, e] of Object.entries(o.en)) if (!n.en[u] && !e.boss) x += ENEMIES[e.type].tier === 'elite' ? XPR.elite : XPR.minor; if (o.combat && !n.combat) x += XPR.room; } if (n.ponte > o.ponte) x += XPR.ponte * (n.ponte - o.ponte); if (n.scint > o.scint) x += XPR.spark * (n.scint - o.scint); if (n.evo && !o.evo) x += XPR.evolve; return x; }
 for (let g = 0; g < N; g++) {
   const n = FIX || 1 + (g % 4);
   const hs = process.env.H ? [process.env.H] : [...heroes].sort(() => Math.random() - 0.5).slice(0, n);
   const s = newGame(hs.map((h, i) => ({ id: 'p' + i, name: 'G' + i, hero: h })));
-  let steps = 0;
+  let steps = 0; let xs = xsnap(s), xp = 0;
   while (s.phase !== 'won' && s.phase !== 'lost' && steps < 8000) {
     let acted = false;
     for (const p of s.players) {
@@ -123,10 +126,12 @@ for (let g = 0; g < N; g++) {
       const a = bot(s, p); if (!a) continue;
       if (a.type === 'end') turns++;
       const err = apply(s, p.id, a); acted = true; steps++;
+      { const nx = xsnap(s); xp += xdiff(xs, nx); xs = nx; }
       if (err) { errors[a.type + ': ' + err] = (errors[a.type + ': ' + err] || 0) + 1; apply(s, p.id, { type: 'end' }); }
     }
     if (!acted) break;
   }
+  if (s.phase === 'won') xpWin.push(xp + XPR.win + XPR.boss); else if (s.phase === 'lost') xpLose.push(xp + XPR.lose);
   byN[n] = byN[n] || [0, 0]; byN[n][1]++;
   if (s.phase === 'won') { results.won++; byN[n][0]++; }
   else if (s.phase === 'lost') { results.lost++; const k = n + 'g-' + (s.ponte > 3 ? 'boss' : 'ponte' + s.ponte); deaths[k] = (deaths[k] || 0) + 1; }
@@ -138,5 +143,7 @@ console.log('risultati', results, 'turni medi', Math.round(turns / N));
 console.log('vittorie per giocatori', Object.fromEntries(Object.entries(byN).map(([k, v]) => [k, pct(v)])));
 console.log('sconfitte per fase', deaths);
 console.log('vittorie per eroe', Object.fromEntries(Object.entries(perHero).map(([k, v]) => [k, pct(v)])));
+const med = (a) => { const b = [...a].sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
+console.log('PE partita (eroe 1): vinte mediana', med(xpWin), 'perse mediana', med(xpLose), 'media', Math.round([...xpWin, ...xpLose].reduce((a, b) => a + b, 0) / Math.max(1, xpWin.length + xpLose.length)));
 if (Object.keys(errors).length) console.log('errori', errors);
 if (results.stuck) process.exitCode = 1;
