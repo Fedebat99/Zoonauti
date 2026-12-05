@@ -90,7 +90,7 @@ function buildRoom(mod) {
     for (const c of cells) {
       if ('XDVW'.includes(sym)) room.terrain[K(c)] = sym;
       else if ('RNG'.includes(sym)) room.artigli[sym] = c;
-      else room.objects[K(c)] = sym;
+      else if (sym !== 'T') room.objects[K(c)] = sym; // i terminali non esistono più
     }
   }
   return room;
@@ -239,18 +239,34 @@ function drawItem(s, p, silent = false, depth = 0) {
   trimItems(s, p);
   if (!silent) log(s, `${p.name} trova: ${it.name}.`, p.id);
 }
+const isKey = (x) => ITEMS[x.id].type === 'chiave';
 function trimItems(s, p) {
-  let loose = p.items.filter((x) => !x.eq);
+  let loose = p.items.filter((x) => !x.eq && !isKey(x));
   while (loose.length > 2) {
     loose.sort((a, b) => ITEMS[a.id].value - ITEMS[b.id].value);
     const drop = loose[0];
     p.items.splice(p.items.indexOf(drop), 1);
     s.decks.itemsD.push(drop.id);
     log(s, `Zaino pieno: ${p.name} lascia ${ITEMS[drop.id].name}.`, p.id);
-    loose = p.items.filter((x) => !x.eq);
+    loose = p.items.filter((x) => !x.eq && !isKey(x));
   }
 }
-function removeItem(s, p, entry) { p.items.splice(p.items.indexOf(entry), 1); s.decks.itemsD.push(entry.id); }
+// un oggetto usato o consumato sparisce dallo zaino (e torna negli scarti, tranne le chiavi)
+function removeItem(s, p, entry) { const i = p.items.indexOf(entry); if (i < 0) return; p.items.splice(i, 1); if (!isKey(entry)) s.decks.itemsD.push(entry.id); }
+function giveKey(s, p, why) { p.items.push({ id: 'chiave', eq: false, ex: false }); log(s, `${why}: ${p.name} prende una Chiave (è nello zaino).`, p.id); }
+// ogni scrigno sigillato ha la sua chiave: la porta un nemico del modulo (o è a terra se non ci sono nemici)
+function assignKeys(s, room) {
+  const chests = Object.values(room.objects).filter((x) => x === 'L').length;
+  if (!chests) return;
+  const holders = shuffle(room.enemies.filter((e) => !e.boss && !e.key));
+  for (let i = 0; i < chests; i++) {
+    const e = holders.shift();
+    if (e) { e.key = true; continue; }
+    const free = [];
+    for (let r = 0; r < 4; r++) for (let q = 0; q < 5; q++) { const c = [q, r]; if (freeCell(room, c) && !room.objects[K(c)]) free.push(c); }
+    if (free.length) room.objects[K(pick(free))] = 'K';
+  }
+}
 
 // ---------- risorse eroe ----------
 function heal(p, n) { p.pv = Math.min(pvMax(p), p.pv + n); }
@@ -269,7 +285,7 @@ function spark(s, p, why, free = false) {
   if (!free) { if (p.sparkMod) return; p.sparkMod = true; }
   p.scint = Math.min(4, p.scint + 1);
   log(s, `Scintilla per ${p.name}${why ? ' (' + why + ')' : ''}: ${p.scint}/4.`, p.id);
-  if (p.scint >= 4) evolve(s, p);
+  if (p.scint >= 4) log(s, `✦ ${p.name} ha 4 Scintille: può evolversi!`, p.id);
 }
 function evolve(s, p) {
   p.evo = true; p.pv = pvMax(p);
@@ -312,6 +328,7 @@ function damageEnemy(s, room, e, dmg, p, source) {
   const d = ENEMIES[e.type];
   s.decks[d.tier === 'elite' ? 'eliteD' : 'minorD'].push(e.type);
   log(s, `${d.name} è sconfitto.`, p && p.id);
+  if (e.key) { if (p) giveKey(s, p, `${d.name} lascia cadere la Chiave`); else if (!room.objects[K(e.pos)]) room.objects[K(e.pos)] = 'K'; }
   if (p) {
     gainPx(s, p, d.px + (p.hero === 'brann' && p.evo ? 1 : 0));
     if (p.hero === 'kiro' && source === 'ranged') spark(s, p, 'colpo da lontano');
@@ -461,7 +478,7 @@ function monsterPhase(s, room) {
     if (dmg >= 2 && p.hero === 'ursa') {
       if ((room.perCombat['ursa' + pid] || 0) < (p.evo ? 2 : 1)) { room.perCombat['ursa' + pid] = (room.perCombat['ursa' + pid] || 0) + 1; dmg -= 1; note += ' Pelle di quercia −1.'; }
     }
-    if (dmg > 0) { const sc = p.items.find((x) => x.id === 'scudo' && x.eq && !x.ex); if (sc) { sc.ex = true; dmg = 0; note += ' Lo Scudo energetico assorbe tutto.'; } }
+    if (dmg > 0) { const sc = p.items.find((x) => x.id === 'scudo' && x.eq && !x.ex); if (sc) { removeItem(s, p, sc); dmg = 0; note += ' Lo Scudo energetico assorbe tutto e si consuma.'; } }
     if (dmg > 0 && es.some((e) => (e.boss ? BOSSES[e.bossId].contagio : ENEMIES[e.type].contagio))) dmg += contagio(s, p);
     if (dmg > 0 && p.hero !== 'rakka') {
       if (es.some((e) => !e.boss && ENEMIES[e.type].net)) { if (t) t.netNext = true; note += ' Sei nella Rete.'; }
@@ -517,6 +534,7 @@ function enterModule(s, p, modId) {
   while (p.ambush > 0) { p.ambush--; spawnFromDeck(s, room, 'minor', [2, 2]); }
   if (d6() <= 2) resolveAlarm(s, p, room);
   if (s.phase === 'lost') return;
+  assignKeys(s, room);
   delete room.heroPos[p.id];
   room.heroPos[p.id] = nearestFree(room, [2, 4]);
   room.entered = true;
@@ -558,7 +576,16 @@ function enterCell(s, p, room, c) {
   if (!sym) return;
   switch (sym) {
     case 'C': delete room.objects[k]; drawItem(s, p); break;
-    case 'H': delete room.objects[k]; heal(p, 2); p.items.forEach((x) => (x.ex = false)); p.weaponOff = false; log(s, `${p.name} usa il Kit medico: +2 PV e Reperti ricaricati.`, p.id); break;
+    case 'H': delete room.objects[k]; heal(p, 2); p.weaponOff = false; log(s, `${p.name} usa il Kit medico: +2 PV.`, p.id); break;
+    case 'K': delete room.objects[k]; giveKey(s, p, 'Chiave trovata'); break;
+    case 'L': {
+      const key = p.items.find((x) => x.id === 'chiave');
+      if (!key && p.hero !== 'gekk') { log(s, 'Scrigno sigillato: serve la Chiave. Ce l\'ha un nemico di questa stanza.', p.id); break; }
+      delete room.objects[k];
+      if (p.hero !== 'gekk') removeItem(s, p, key);
+      log(s, `${p.name} apre lo scrigno sigillato!`, p.id); drawItem(s, p); drawItem(s, p);
+      break;
+    }
     case 'O': delete room.objects[k]; p.oss = Math.min(6, p.oss + 2); log(s, `${p.name} trova una bombola: Ossigeno +2.`, p.id); break;
     case 'E': delete room.objects[k]; gainPx(s, p, 1); log(s, `${p.name} raccoglie un Cristallo d'Etere: +1 PX.`, p.id); break;
     case 'P': {
@@ -648,6 +675,12 @@ function act(s, p, a) {
     enterModule(s, p, a.mod);
     return;
   }
+  if (a.type === 'evolve') {
+    if (p.evo) return 'Sei già evoluto.';
+    if (p.scint < 4) return 'Servono 4 Scintille per evolverti.';
+    if (s.phase === 'boss' && !isMyTurn(s, p)) return 'Aspetta il tuo turno.';
+    evolve(s, p); return;
+  }
   if (a.type === 'equip') return equip(s, p, a.idx);
   if (a.type === 'discard') { const it = p.items[a.idx]; if (!it) return; removeItem(s, p, it); log(s, `${p.name} scarta ${ITEMS[it.id].name}.`, p.id); return; }
   if (a.type === 'give') {
@@ -685,7 +718,7 @@ function act(s, p, a) {
     if (a.type === 'reroll') {
       if (a.via === 'occhio') {
         const oc = p.items.find((x) => x.id === 'occhio' && x.eq && !x.ex); if (!oc) return 'Non hai l\'Occhio del Vuoto pronto.';
-        oc.ex = true; rollEnergy(s, p, room, 'Occhio del Vuoto: nuova Energia'); return;
+        removeItem(s, p, oc); rollEnergy(s, p, room, 'Occhio del Vuoto: nuova Energia'); return;
       }
       if (p.hero !== 'strix') return 'Solo Strix può ritirare.';
       const used = room.perCombat['riav' + p.id] || 0;
@@ -749,33 +782,6 @@ function act(s, p, a) {
       else if (it.id === 'bombola') p.oss = Math.min(6, p.oss + 3);
       if (it.id !== 'granata') log(s, `${p.name} usa ${def.name}.`, p.id);
       removeItem(s, p, it);
-      break;
-    }
-    case 'interact': {
-      const c = a.cell; const sym = room.objects[K(c)];
-      if (dist(room.heroPos[p.id], c) > 1) return 'Devi essere adiacente.';
-      if (sym !== 'L' && sym !== 'T') return 'Niente da attivare qui.';
-      if (combat && t.vel < 2) return 'Servono 2 punti Velocità.';
-      if (sym === 'L') {
-        spendVel(2);
-        if (p.hero === 'gekk' || d6() >= 4) { delete room.objects[K(c)]; log(s, `${p.name} apre lo scrigno sigillato!`, p.id); drawItem(s, p); drawItem(s, p); }
-        else { log(s, 'La serratura resiste e scatta l\'allarme.', p.id); resolveAlarm(s, p, room); }
-      } else {
-        if (boss) {
-          if (room.usedTerminals[K(c)]) return 'Terminale già usato.';
-          spendVel(2); room.usedTerminals[K(c)] = true;
-          const b = room.enemies.find((e) => e.boss);
-          log(s, `${p.name} attiva un terminale del Ponte di comando: 2 danni al Boss!`, p.id);
-          damageEnemy(s, room, b, 2, p);
-        } else {
-          if (!combat) return 'Nessun nemico da bloccare.';
-          if (room.perCombat.terminal) return 'Terminale già usato in questo scontro.';
-          spendVel(2);
-          const e = [...room.enemies].sort((x, y) => enemyStats(s, room, y).att - enemyStats(s, room, x).att)[0];
-          room.perCombat.terminal = true; e.skip = true;
-          log(s, `Terminale: ${ENEMIES[e.type].name} salta il prossimo turno.`, p.id);
-        }
-      }
       break;
     }
     case 'shop': return shop(s, p, room, a);
