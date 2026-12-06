@@ -1,0 +1,2 @@
+Cartella delle grafiche di Zoonauti (eroi, nemici, boss, oggetti, reperti, caselle, sfondi).
+Il gioco carica da qui le immagini; se ne manca una usa la grafica disegnata.
