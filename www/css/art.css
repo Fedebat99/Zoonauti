@@ -1,0 +1,59 @@
+/* ===== grafiche illustrate (cartella art/) ===== */
+
+/* sfondo della schermata */
+#bgpic { position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: 0; transition: opacity .5s;
+  background: center / cover no-repeat; }
+#bgpic.on { opacity: 1; }
+#bgpic::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8,11,24,.35) 0%, rgba(8,11,24,.55) 45%, rgba(8,11,24,.82) 100%); }
+#bgpic.sfondo-partita::after, #bgpic.sfondo-ascensore::after { background: linear-gradient(180deg, rgba(8,11,24,.25), rgba(8,11,24,.6)); }
+#bgpic[class*="boss-"]::after { background: linear-gradient(180deg, rgba(8,11,24,.2) 0%, rgba(8,11,24,.55) 55%, rgba(8,11,24,.85) 100%); }
+#app { position: relative; z-index: 1; }
+#toast { z-index: 50; }
+body.pics .home-art { display: none; }
+
+/* pedine dei nemici: il personaggio esce dal cerchio */
+.fig.enemy.art { background: radial-gradient(circle at 50% 60%, color-mix(in srgb, var(--ec) 45%, #0B0F1A), #0B0F1A 75%); }
+.fig img.tok { position: absolute; left: 50%; bottom: 0; width: 142%; height: 142%; object-fit: contain; object-position: 50% 100%;
+  transform: translateX(-50%); pointer-events: none; filter: drop-shadow(0 2px 0 rgba(0,0,0,.7)); z-index: 1;
+  animation: idlebob-pic 2.6s ease-in-out infinite; animation-delay: calc(var(--ph, 0s) + var(--o, 0s)); transform-origin: 50% 100%; }
+.fig.boss img.tok { width: 112%; height: 112%; bottom: -6%; animation-duration: 3.4s; filter: drop-shadow(0 0 8px rgba(242,165,65,.6)); }
+.fig.boss.art { background: #0B0F1A; }
+.fig.drone.art:has(img) { background: transparent; border: none; box-shadow: none; width: 70%; }
+.fig.drone img.tok { position: static; transform: none; width: 100%; height: 100%; animation: objfloat 3s ease-in-out infinite; }
+.fig .pv { z-index: 2; }
+@keyframes idlebob-pic { 0%, 100% { transform: translateX(-50%) translateY(0) scaleY(1); } 50% { transform: translateX(-50%) translateY(-3%) scaleY(1.02); } }
+
+/* schede dei nemici sotto la griglia e nella scheda grande */
+.g-foe-art > img, .foe-art > img { width: 100%; height: 100%; object-fit: contain; display: block; border-radius: 50%;
+  background: radial-gradient(circle at 50% 60%, color-mix(in srgb, var(--ec) 40%, #0B0F1A), #0B0F1A 75%); }
+
+/* oggetti sulle caselle */
+.cell img.obj { width: 84%; height: 84%; object-fit: contain; filter: drop-shadow(0 2px 0 rgba(0,0,0,.65)); pointer-events: none;
+  animation: objfloat 3s ease-in-out infinite; animation-delay: calc(var(--ph, 0s) * 1.15); }
+.lg-cell img.obj, .lg-cell img.pic { width: 34px; height: 34px; object-fit: contain; }
+.modcard .mini img { width: 90%; height: 90%; object-fit: contain; }
+
+/* caselle con texture: niente colore di base sopra l'immagine */
+.cell[style*="art/casella_"] { background-color: transparent; }
+.modcard .mini div[style*="art/casella_"] { background-color: transparent; }
+
+/* Reperti nello zaino e nel Magazzino */
+.bag-ic.has-pic { background: radial-gradient(circle, #2A3A5C, #141C2E 75%); overflow: visible; }
+.bag-ic img { width: 120%; height: 120%; object-fit: contain; filter: drop-shadow(0 2px 0 rgba(0,0,0,.6)); }
+.sitem .bag-ic img { width: 120%; height: 120%; }
+
+/* ritratti e volti */
+.portrait[style*="art/"] { background-color: #121A2B; }
+.hface[style*="art/"], .g-ava[style*="art/"], .face-img[style*="art/"], .rs[style*="art/"] { background-color: #1B2438; }
+
+/* scena del boss all'ingresso nel Ponte di comando */
+.bossintro-bg { align-items: stretch; background: rgba(4,8,16,.9); z-index: 30; }
+.bossintro { width: min(560px, 100%); margin: 0 auto; background: center / cover no-repeat; display: flex; align-items: flex-end;
+  animation: bossin .6s ease-out; }
+.bossintro .bi-txt { width: 100%; padding: 26px 18px calc(var(--safe-bottom, 0px) + 22px); text-align: center;
+  background: linear-gradient(180deg, transparent, rgba(5,8,16,.92) 45%); }
+.bossintro h1 { margin: 4px 0 14px; color: #FFB86B; text-shadow: 2px 2px 0 #05080F, 0 0 18px rgba(242,165,65,.7); }
+@keyframes bossin { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; transform: none; } }
+
+/* numero di versione nel menu */
+body.onhome::after { content: 'Versione 2.3 · 6 dic'; }
