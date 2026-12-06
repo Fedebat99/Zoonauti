@@ -17,9 +17,9 @@ const ICON_GRADLE = [
   "          if (!src.exists()) { println 'Zoonauti: icona_app.png non trovata, resta l icona standard'; return }",
   "          def img = javax.imageio.ImageIO.read(src)",
   "          def res = new File(p.projectDir, 'src/main/res')",
-  "          def write = { f, sz, sc, round ->",
+  "          def write = { f, sz, scl, round ->",
   "            int size = sz as int",
-  "            double scale = sc as double",
+  "            double scale = scl as double",
   "            def out = new java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB)",
   "            def g = out.createGraphics()",
   "            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)",
@@ -80,7 +80,7 @@ gradle.beforeProject { p ->
     sc.keyAlias = 'androiddebugkey'
     sc.keyPassword = 'android'
     println "Zoonauti: firma di debug fissa (${ks})"
-${process.env.ZOO_ICON === "1" ? ICON_GRADLE : ""}
+${ICON_GRADLE}
   }
 }
 `;
