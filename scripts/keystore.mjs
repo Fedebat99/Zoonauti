@@ -80,7 +80,7 @@ gradle.beforeProject { p ->
     sc.keyAlias = 'androiddebugkey'
     sc.keyPassword = 'android'
     println "Zoonauti: firma di debug fissa (${ks})"
-${ICON_GRADLE}
+${process.env.ZOO_ICON === "1" ? ICON_GRADLE : ""}
   }
 }
 `;
