@@ -60,5 +60,5 @@
 @keyframes fagold { 50% { box-shadow: 0 0 0 4px #FFF3B0, 0 0 24px #F2C94C, 0 3px 0 rgba(0,0,0,.6); } }
 .rf.fa-plasma, .rf.fa-nova, .rf.fa-gold { animation-duration: 2s; }
 /* numero di versione nel menu, per capire subito quale APK è installato */
-body.onhome::after { content: 'Versione 2.1 · 6 dic'; position: fixed; right: 10px; bottom: calc(var(--safe-bottom, 0px) + 6px);
+body.onhome::after { content: 'Versione 2.2 · 6 dic'; position: fixed; right: 10px; bottom: calc(var(--safe-bottom, 0px) + 6px);
   font-size: 11px; color: #7C8AA5; pointer-events: none; z-index: 0; }
