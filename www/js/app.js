@@ -17,7 +17,7 @@ const S = {
   lobby: null, net: null, code: '', pick: null, err: '',
   ui: { mode: 'move', sel: [], info: null, modal: null, asg: [0, 1, 2], asgKey: '', pickDie: null },
   anim: null, lastEv: 0, snap: null, runXp: 0, runUnlocks: [], runStartLevel: 1, runHero: null,
-  passHero: store.get('zoo_passhero') || 'ursa', roll: null, rollPop: false, fxq: [], fxScreen: null, fxModal: null,
+  passHero: store.get('zoo_passhero') || 'ursa', roll: null, rollPop: false, rolledRid: null, fxq: [], fxScreen: null, fxModal: null,
 };
 if (!HEROES[S.passHero]) S.passHero = 'ursa';
 if (!store.get('zoo_pid')) store.set('zoo_pid', 'p' + Math.random().toString(36).slice(2, 10));
@@ -263,7 +263,7 @@ function observe() {
   if (n.items > o.items) fx.add('item');
   if (n.pv > o.pv) fx.add('heal');
   if (n.pv < o.pv && !S.anim) fx.add('hurt');
-  if (n.turn.endsWith(':energy') && (n.turn !== o.turn || n.dice !== o.dice)) { fx.add('dice'); startRoll(n.dice); }
+  if (n.turn.endsWith(':energy') && n.turn === o.turn && n.dice !== o.dice && S.rolledRid === n.turn.split(':')[0]) { fx.add('dice'); startRoll(n.dice); }
   if (n.key === o.key) {
     if (n.items > o.items) S.fxq.push({ t: 'orb', to: '.g-bag', color: '#7FF0E4' });
     if (n.px > o.px) S.fxq.push({ t: 'orb', to: '.g-stat[data-k="px"]', color: '#F2C94C' });
@@ -422,6 +422,7 @@ const UI = {
   lift: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="#3A4458" stroke="#0B0F1A" stroke-width="1.6"/><path d="M12 6l4.5 5h-3v7h-3v-7h-3z" fill="#7FF0E4" stroke="#0B0F1A" stroke-width="1.2" stroke-linejoin="round"/></svg>',
   flask: '<svg viewBox="0 0 24 24"><path d="M9 2.5h6M10 2.5v6L4.5 18.5a2.2 2.2 0 0 0 2 3.2h11a2.2 2.2 0 0 0 2-3.2L14 8.5v-6" fill="#E6F7FF" stroke="#0B0F1A" stroke-width="1.6" stroke-linejoin="round"/><path d="M6.6 15h10.8l2.1 3.9a1.4 1.4 0 0 1-1.3 2H5.8a1.4 1.4 0 0 1-1.3-2z" fill="#5FD0A8"/></svg>',
 };
+const DICE_IC = '<svg viewBox="0 0 48 32" class="rollic"><rect x="2" y="6" width="20" height="20" rx="4" fill="#EEF2F7" stroke="#0B0F1A" stroke-width="2" transform="rotate(-12 12 16)"/><circle cx="8" cy="12" r="2" fill="#0B0F1A"/><circle cx="15" cy="20" r="2" fill="#0B0F1A"/><rect x="25" y="4" width="20" height="20" rx="4" fill="#EEF2F7" stroke="#0B0F1A" stroke-width="2" transform="rotate(10 35 14)"/><circle cx="30" cy="9" r="2" fill="#0B0F1A"/><circle cx="35" cy="14" r="2" fill="#0B0F1A"/><circle cx="40" cy="19" r="2" fill="#0B0F1A"/></svg>';
 const ic = (k) => `<i class="gi">${UI[k] || ''}</i>`;
 const INFO = {
   pv: 'Punti Vita: se scendi a 0 la squadra usa un Soccorso per rialzarti.',
@@ -494,8 +495,8 @@ function viewRoom(me) {
   const last = st.log[st.log.length - 1];
   const boardBg = P.equipped('board').color;
   return `<div class="g-roomline"><b>${esc(room.name)}</b><span>${combat ? (st.phase === 'boss' ? 'Round ' + room.round : 'Turno ' + room.round) : 'Stanza libera'}</span><button class="g-mini" data-act="legend" aria-label="Legenda">?</button></div>
-    <div class="g-boardbox"><div class="board" style="${boardBg ? 'background:' + boardBg + ';' : ''}--ph:${-((performance.now() % 2600) / 1000).toFixed(2)}s">${cells}</div></div>
-    <button class="g-ticker" data-act="log">${last ? esc(last.t) : ''}</button>
+    <div class="g-boardbox">${needRoll(me, room) ? `<button class="g-rollpad" data-act="roll">${DICE_IC}<b>Tocca per tirare i dadi</b><small>Energia per Velocità, Attacco e Difesa</small></button>` : ''}<div class="board" style="${boardBg ? 'background:' + boardBg + ';' : ''}--ph:${-((performance.now() % 2600) / 1000).toFixed(2)}s">${cells}</div></div>
+    <button class="g-ticker" data-act="log">${needRoll(me, room) ? 'Il tuo turno: tira i dadi Energia.' : last ? esc(last.t) : ''}</button>
     ${combat ? foeStrip(me, room) : ''}
     <section class="g-dock">${dockPanel(me, room, combat)}</section>`;
 }
@@ -536,7 +537,15 @@ function freePanel(me, room) {
   b.push('<button class="btn primary" data-act="exit">Esci dalla stanza<small>prossimo modulo</small></button>');
   return `<div class="g-hint">${hint}</div><div class="g-actions ${b.length === 3 ? 'three' : b.length === 1 ? 'one' : ''}">${b.join('')}</div>`;
 }
+function needRoll(me, room) {
+  const t = room && room.hs && room.hs[me.id];
+  return !S.anim && t && t.phase === 'energy' && E.isMyTurn(S.state, me) && S.rolledRid !== String(t.rid);
+}
 function energyPanel(me, room, t) {
+  if (S.rolledRid !== String(t.rid)) {
+    return `<div class="g-dock-h"><b>Il tuo turno</b><span>Tira i 3 dadi Energia</span></div>
+      <button class="btn primary g-rollbtn" data-act="roll">${DICE_IC}<span>Tira i dadi</span></button>`;
+  }
   if (S.ui.asgKey !== String(t.rid)) { S.ui.asg = defaultAssign(t.dice); S.ui.asgKey = String(t.rid); S.ui.pickDie = null; }
   const tot = E.heroTotals(S.state, me, room, S.ui.asg); const base = E.heroStats(S.state, me, room);
   const slots = ['vel', 'att', 'dif'].map((k, i) => {
@@ -610,7 +619,7 @@ function modMini(m) {
   return { cells: cells.join(''), foes };
 }
 function viewChoose(me) {
-  const list = me.choices.map((id) => MODULES.find((m) => m.id === id));
+  const list = me.choices.map((id) => E.modOf(S.state, id)).filter(Boolean);
   return `<div class="kicker center" style="margin:6px 0 10px">Scegli la prossima stanza</div>
     <div class="choices ${list.length > 2 ? 'three' : ''}">${list.map((m) => { const mm = modMini(m); return `<div class="modcard" data-act="choose" data-id="${m.id}"><div class="mname">${m.name}</div><div class="sub">${mm.foes ? mm.foes + (mm.foes > 1 ? ' nemici' : ' nemico') : 'nessun nemico'}</div><div class="mini">${mm.cells}</div></div>`; }).join('')}</div>
     <div class="hint">Entrare costa 1 Ossigeno.</div>`;
@@ -1167,26 +1176,27 @@ function playRoll() {
   const finish = () => { if (S.roll === roll) { S.roll = null; S.rollPop = true; if (S.screen === 'game') render(); } };
   if (reduceMotion) { dice.forEach((d, i) => { d.innerHTML = dieSvg(roll.dice[i]); }); setTimeout(() => { tray.remove(); finish(); }, 500); return; }
   tray.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, fill: 'forwards' });
-  const t0 = performance.now(); const DUR = 820;
+  const t0 = performance.now(); const DUR = 1500; const GAP = 160;
   dice.forEach((d, i) => {
     d.innerHTML = dieSvg(1 + Math.floor(Math.random() * 6));
-    const sx = (i - 1) * -40 + (Math.random() * 60 - 30);
+    const sx = (i - 1) * -50 + (Math.random() * 70 - 35);
     d.animate([
-      { transform: `translate(${sx}px, ${r.height * 0.45}px) rotate(${-540 - i * 90}deg) scale(.5)` },
-      { transform: `translate(${sx * 0.3}px, -30px) rotate(${-120 - i * 30}deg) scale(1.15)`, offset: 0.55 },
-      { transform: 'translate(0, 6px) rotate(8deg) scale(.95)', offset: 0.8 },
+      { transform: `translate(${sx}px, ${r.height * 0.5}px) rotate(${-720 - i * 90}deg) scale(.5)` },
+      { transform: `translate(${sx * 0.4}px, -50px) rotate(${-200 - i * 40}deg) scale(1.2)`, offset: 0.45 },
+      { transform: `translate(${sx * 0.1}px, 10px) rotate(-20deg) scale(.95)`, offset: 0.7 },
+      { transform: 'translate(0, -8px) rotate(6deg) scale(1.03)', offset: 0.85 },
       { transform: 'none' },
-    ], { duration: DUR + i * 90, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'both' });
+    ], { duration: DUR + i * GAP, easing: 'cubic-bezier(.25,.6,.3,1)', fill: 'both' });
   });
   const tick = setInterval(() => {
     const t = performance.now() - t0;
-    dice.forEach((d, i) => { if (t < DUR + i * 90 - 120) d.innerHTML = dieSvg(1 + Math.floor(Math.random() * 6)); else if (!d.dataset.done) { d.dataset.done = 1; d.innerHTML = dieSvg(roll.dice[i]); d.classList.add('done'); } });
-    if (t > DUR + 400) {
+    dice.forEach((d, i) => { if (t < (DUR + i * GAP) * 0.78) d.innerHTML = dieSvg(1 + Math.floor(Math.random() * 6)); else if (!d.dataset.done) { d.dataset.done = 1; d.innerHTML = dieSvg(roll.dice[i]); d.classList.add('done'); sfx('click'); } });
+    if (t > DUR + 2 * GAP + 1000) {
       clearInterval(tick);
-      tray.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, fill: 'forwards' }).onfinish = () => tray.remove();
+      tray.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 350, fill: 'forwards' }).onfinish = () => tray.remove();
       finish();
     }
-  }, 70);
+  }, 90);
 }
 
 // ---------- render ----------
@@ -1293,6 +1303,11 @@ function handle(act, ds) {
       if (S.ui.pickDie == null) { S.ui.pickDie = i; return render(); }
       if (S.ui.pickDie !== i) { const g = [...S.ui.asg]; [g[i], g[S.ui.pickDie]] = [g[S.ui.pickDie], g[i]]; S.ui.asg = g; }
       S.ui.pickDie = null; return render();
+    }
+    case 'roll': {
+      const room = me && E.roomOf(S.state, me); const t = room && room.hs && room.hs[me.id];
+      if (!t || t.phase !== 'energy' || S.rolledRid === String(t.rid)) return undefined;
+      S.rolledRid = String(t.rid); sfx('dice'); startRoll(t.dice.join('')); return render();
     }
     case 'assign': S.ui.mode = 'move'; return send({ type: 'assign', asg: S.ui.asg });
     case 'flip': { if (S.ui.pickDie == null) return toast('Prima tocca il dado da girare.'); const die = S.ui.asg[S.ui.pickDie]; S.ui.pickDie = null; return send({ type: 'flip', die }); }

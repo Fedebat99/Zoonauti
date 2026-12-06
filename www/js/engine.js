@@ -3,6 +3,7 @@
 //        2) Eroe: spendi Velocità per muovere (2 ortogonale, 3 diagonale) e Attacco per ferire (Dif del nemico = 1 danno).
 //        3) Movimento dei nemici.  4) Attacco dei nemici: somma degli Att ÷ la tua Difesa, per difetto.
 import { HEROES, ENEMIES, MINOR_DECK, ELITE_DECK, BOSSES, MODULES, BOSS_ROOM, ITEMS, ITEM_DECK, ALARMS, OXYGEN_PER_DECK, STAT_MAX } from './data.js';
+import { makeModule } from './gen.js';
 
 // ---------- utilità ----------
 export const d6 = () => 1 + Math.floor(Math.random() * 6);
@@ -30,6 +31,8 @@ export const pvMax = (p) => heroForm(p).pv;
 const findPlayer = (s, pid) => s.players.find((x) => x.id === pid);
 export const roomOf = (s, p) => (s.phase === 'boss' ? s.bossRoom : p.room);
 export const inCombat = (s, room) => !!room && (s.phase === 'boss' || room.inCombat);
+// i moduli sono generati al momento e tenuti nello stato (le vecchie partite salvate usano ancora quelli fissi)
+export const modOf = (s, id) => (s.mods && s.mods[id]) || MODULES.find((m) => m.id === id);
 
 // ---------- creazione partita ----------
 export function newGame(list) {
@@ -40,7 +43,7 @@ export function newGame(list) {
       items: shuffle([...ITEM_DECK]), alarms: shuffle(ALARMS.map((a) => a.id)),
       minorD: [], eliteD: [], itemsD: [], alarmsD: [],
     },
-    bossId: pick(Object.keys(BOSSES)), bossRoom: null, solo: list.length === 1, soccorsi: [1, 2, 3, 4][list.length - 1],
+    bossId: pick(Object.keys(BOSSES)), bossRoom: null, mods: {}, modSeq: 0, solo: list.length === 1, soccorsi: [1, 2, 3, 4][list.length - 1],
   };
   for (const e of list) {
     const f = HEROES[e.hero].base;
@@ -518,11 +521,17 @@ function startChoice(s, p) {
   p.stage = 'choose';
   const n = p.hero === 'kiro' ? 3 : 2;
   p.choices = [];
-  for (let i = 0; i < n && s.decks.modules.length; i++) p.choices.push(s.decks.modules.shift());
+  if (!s.mods) { s.mods = {}; s.modSeq = 0; }
+  const themes = [];
+  for (let i = 0; i < n; i++) {
+    const id = 'g' + (++s.modSeq);
+    const m = makeModule(id, themes); themes.push(m.theme);
+    s.mods[id] = m; p.choices.push(id);
+  }
 }
 
 function enterModule(s, p, modId) {
-  const mod = MODULES.find((m) => m.id === modId);
+  const mod = modOf(s, modId);
   const room = buildRoom(mod);
   p.room = room; p.stage = 'room'; p.sparkMod = false; p.pxMod = 0;
   room.heroPos[p.id] = [2, 4];
@@ -602,7 +611,7 @@ function enterCell(s, p, room, c) {
 
 function exitRoom(s, p) {
   const room = p.room;
-  s.decks.modules.push(room.mod);
+  if (s.mods && s.mods[room.mod]) delete s.mods[room.mod]; else s.decks.modules.push(room.mod);
   if (p.hero === 'vex' && room.hadCombat && !room.tookDamage[p.id]) spark(s, p, 'nessun graffio');
   p.room = null; p.done++;
   if (p.done >= 3) { p.stage = 'wait'; log(s, `${p.name} raggiunge l'Ascensore.`, p.id); checkElevator(s); }
@@ -670,7 +679,7 @@ function act(s, p, a) {
   if (a.type === 'answer') return answer(s, p, a);
   if (a.type === 'choose') {
     if (p.stage !== 'choose' || !p.choices.includes(a.mod)) return 'Scelta non valida.';
-    for (const m of p.choices) if (m !== a.mod) s.decks.modules.push(m);
+    for (const m of p.choices) if (m !== a.mod) { if (s.mods && s.mods[m]) delete s.mods[m]; else s.decks.modules.push(m); }
     p.choices = [];
     enterModule(s, p, a.mod);
     return;
