@@ -5,6 +5,7 @@ import { hostParty, joinParty } from './net.js';
 import { ENEMY_ART, BOSS_ART, DRONE_ART, OBJ_ART, artSvg } from './art.js';
 import { unlockAudio, sfx, music, audioPrefs, setAudioPrefs, TRACKS } from './audio.js';
 import * as P from './pass.js';
+import * as PX from './pics.js';
 
 const app = document.getElementById('app');
 const store = {
@@ -44,8 +45,10 @@ const ICON = {
   T: '<rect x="3" y="5" width="18" height="13" rx="2" fill="#123A33" stroke="#5FD0A8" stroke-width="1.5"/><text x="12" y="15.5" font-size="9" font-weight="800" text-anchor="middle" fill="#5FD0A8">T</text>',
   X: '<rect x="3" y="3" width="18" height="18" rx="2" fill="#33435F" stroke="#6E93D6" stroke-width="1.2"/><path d="M3 3l18 18M21 3L3 21" stroke="#6E93D6" stroke-width="1"/>',
 };
-const svg = (sym, cls = 'obj') => (OBJ_ART[sym] ? artSvg(OBJ_ART[sym], cls) : `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[sym] || ''}</svg>`);
+const svg = (sym, cls = 'obj') => PX.objImg(sym, cls) || (OBJ_ART[sym] ? artSvg(OBJ_ART[sym], cls) : `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[sym] || ''}</svg>`);
 const enemyArt = (e) => (e.boss ? BOSS_ART[e.bossId] : ENEMY_ART[e.type]);
+const foeArt = (e, cls = '') => PX.foeImg(e, cls) || artSvg(enemyArt(e), cls);
+const droneArt = (cls = '') => PX.droneImg(cls) || artSvg(DRONE_ART, cls);
 // ---------- arte (atlante: ritratti, volti, texture delle caselle) ----------
 const ART = { url: 'zoonauti-arte.webp', W: 2400, H: 508 };
 const ART_IDX = { ursa: 0, rakka: 1, vex: 2, kiro: 3, strix: 4, pell: 5, gekk: 6, brann: 7 };
@@ -53,11 +56,13 @@ const TILE = { floor: [0, 1, 2], X: 3, D: 4, W: 5, V: 6 };
 function spr(x, y, w, h) {
   return `background-image:url(${ART.url});background-size:${(ART.W / w) * 100}% ${(ART.H / h) * 100}%;background-position:${(x / (ART.W - w)) * 100}% ${(y / (ART.H - h)) * 100}%;`;
 }
-const portraitStyle = (hero) => spr(ART_IDX[hero] * 300, 0, 300, 380);
-const faceStyle = (hero) => spr(ART_IDX[hero] * 128, 380, 128, 128);
+const portraitStyle = (hero, evo) => PX.portraitCss(hero, evo) || spr(ART_IDX[hero] * 300, 0, 300, 380);
+const faceStyle = (hero, evo) => PX.faceCss(hero, evo) || spr(ART_IDX[hero] * 128, 380, 128, 128);
 const tileStyle = (j) => spr(1024 + j * 128, 380, 128, 128);
-const hasArt = (hero) => S.art && ART_IDX[hero] != null;
-function cellTile(terr, c, r) {
+const hasArt = (hero) => !!PX.heroPic(hero) || (S.art && ART_IDX[hero] != null);
+function cellTile(terr, c, r, opt) {
+  const pic = PX.tileCss(terr, c, r, opt);
+  if (pic) return pic;
   if (!S.art) return '';
   if (terr && TILE[terr] != null) return tileStyle(TILE[terr]);
   return tileStyle((c * 7 + r * 13) % 5 === 0 ? TILE.floor[2] : TILE.floor[0]);
@@ -92,6 +97,8 @@ async function buildArt() {
   }
   if (ok) { S.art = true; document.body.classList.add('art'); render(); }
 })();
+
+PX.loadPics(() => { S.pics = PX.count(); if (S.pics) document.body.classList.add('pics-ready'); render(); });
 
 const ENEMY_COLOR = { R: '#E5484D', N: '#1b1b1b', G: '#7d8696', O1: '#E5873A', O2: '#E5873A', B: '#C4501F' };
 
@@ -441,13 +448,14 @@ function viewGame() {
   if (st.bossRoom || me.stage === 'room') body = viewRoom(me);
   else if (me.stage === 'choose') body = `<div class="g-main">${viewChoose(me)}</div>`;
   else body = `<div class="g-main">${viewWait(me)}</div>`;
-  const keepModal = ['menu', 'settings', 'rules', 'legend', 'sheet', 'foe', 'sparks', 'log', 'evolved'].includes(S.ui.modal);
+  if (st.phase === 'boss' && S.bossSeen !== st.bossId + st.ponte && PX.has(`boss_${st.bossId}_scena.jpg`) && !me.pending) { S.bossSeen = st.bossId + st.ponte; S.ui.modal = 'bossintro'; }
+  const keepModal = ['menu', 'settings', 'rules', 'legend', 'sheet', 'foe', 'sparks', 'log', 'evolved', 'bossintro'].includes(S.ui.modal);
   return `<div class="g">${gameHud(me)}${body}</div>${S.anim && !keepModal ? '' : viewModal(me)}`;
 }
 function gameHud(me) {
   const st = S.state; const h = HEROES[me.hero]; const cos = cosOf(me.id);
   const where = st.bossRoom ? 'Ponte di comando · scontro finale' : `Ponte ${['', 'I', 'II', 'III'][Math.min(3, st.ponte)]} · Stanza ${Math.min(me.done + 1, 3)} di 3`;
-  const ava = hasArt(me.hero) ? `<span class="g-ava" style="${faceStyle(me.hero)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : `<span class="g-ava" style="background:${h.color}">${h.name[0]}</span>`;
+  const ava = hasArt(me.hero) ? `<span class="g-ava" style="${faceStyle(me.hero, me.evo)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : `<span class="g-ava" style="background:${h.color}">${h.name[0]}</span>`;
   const keys = me.items.filter((x) => x.id === 'chiave').length;
   const n = me.items.length;
   const ready = !me.evo && me.scint >= 4;
@@ -474,7 +482,7 @@ function partyStrip() {
   const st = S.state; if (st.players.length < 2) return '';
   const others = st.players.filter((p) => p.id !== S.myId).map((p) => {
     const cos = cosOf(p.id);
-    const ava = hasArt(p.hero) ? `<span class="g-ava sm" style="${faceStyle(p.hero)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : `<span class="g-ava sm" style="background:${HEROES[p.hero].color}">${HEROES[p.hero].name[0]}</span>`;
+    const ava = hasArt(p.hero) ? `<span class="g-ava sm" style="${faceStyle(p.hero, p.evo)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : `<span class="g-ava sm" style="background:${HEROES[p.hero].color}">${HEROES[p.hero].name[0]}</span>`;
     const where = st.phase === 'boss' ? 'boss' : p.stage === 'room' ? (p.room && p.room.inCombat ? 'combatte' : 'esplora') : p.stage === 'choose' ? 'sceglie' : 'ascensore';
     return `<span class="g-mate">${ava}<b>${esc(p.name)}</b><small>♥${p.pv} · ${where}</small></span>`;
   }).join('');
@@ -490,7 +498,7 @@ function viewRoom(me) {
   for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
     const k = c + ',' + r; const terr = room.terrain[k] || ''; const obj = room.objects[k];
     const fig = figureHtml(room, [c, r]);
-    cells += `<div class="cell ${terr} ${r === 4 ? 'entry' : ''} ${hl[k] || ''}" style="${cellTile(terr, c, r)};--i:${r * 5 + c}" data-act="cell" data-c="${c}" data-r="${r}">${fig || (obj ? (obj === 'K' ? `<i class="gi cellkey">${UI.key}</i>` : svg(obj)) : (terr === 'X' && !S.art ? svg('X') : ''))}</div>`;
+    cells += `<div class="cell ${terr} ${r === 4 ? 'entry' : ''} ${hl[k] || ''}" style="${cellTile(terr, c, r, { boss: !!st.bossRoom, entry: r === 4 && !st.bossRoom })};--i:${r * 5 + c}" data-act="cell" data-c="${c}" data-r="${r}">${fig || (obj ? (obj === 'K' ? (PX.objImg('K', 'obj') || `<i class="gi cellkey">${UI.key}</i>`) : svg(obj)) : (terr === 'X' && !S.art && !PX.has('casella_ostacolo.jpg') ? svg('X') : ''))}</div>`;
   }
   const last = st.log[st.log.length - 1];
   const boardBg = P.equipped('board').color;
@@ -510,7 +518,7 @@ function foeStrip(me, room) {
     const es = E.enemyStats(st, room, e); const d = e.boss ? BOSSES[e.bossId] : ENEMIES[e.type];
     const hit = can.includes(e.uid) && t.att >= E.attackCost(st, me, room, e);
     return `<button class="g-foe ${hit ? 'hit' : ''} ${e.boss ? 'boss' : ''}" data-act="foe" data-id="${e.uid}" style="--ec:${ENEMY_COLOR[e.color]}">
-      <span class="g-foe-art">${artSvg(enemyArt(e))}${e.key ? `<span class="g-key">${UI.key}</span>` : ''}</span>
+      <span class="g-foe-art">${foeArt(e)}${e.key ? `<span class="g-key">${UI.key}</span>` : ''}</span>
       <span class="g-foe-info"><b>${esc(short(e, d))}</b><span class="g-foe-hp">${hpBar(e.pv, e.pvMax)}</span>
       <span class="g-foe-st">${ic('att')}${es.att}${ic('dif')}${es.dif}${ic('gitt')}${es.gitt}${e.skip ? '<em>fermo</em>' : ''}</span></span></button>`;
   }).join('')}</div>`;
@@ -607,12 +615,14 @@ function modMini(m) {
     const sym = map[c + ',' + r];
     let inner = ''; let bg = '';
     if (sym && 'RNG'.includes(sym)) inner = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="${ENEMY_COLOR[sym]}" stroke="#fff" stroke-width="1.5"/></svg>`;
+    const tp = PX.tileCss('XWDV'.includes(sym || '-') ? sym : '', c, r);
+    if (tp && sym && 'XWDV'.includes(sym)) bg = tp;
     else if (sym === 'W') bg = S.art ? tileStyle(TILE.W) : 'background:#05070C';
     else if (sym === 'V') bg = S.art ? tileStyle(TILE.V) : 'background:#3A2556';
     else if (sym === 'D') bg = S.art ? tileStyle(TILE.D) : 'background:#1f4a44';
     else if (sym === 'X' && S.art) bg = tileStyle(TILE.X);
     else if (sym) inner = svg(sym, '');
-    if (!bg && S.art) bg = tileStyle(TILE.floor[0]);
+    if (!bg) bg = tp || (S.art ? tileStyle(TILE.floor[0]) : '');
     cells.push(`<div style="${bg}">${inner}</div>`);
   }
   const foes = ['R', 'N', 'G'].filter((k) => m.grid[k]).length;
@@ -644,17 +654,17 @@ function figureHtml(room, c) {
     const p = st.players.find((x) => x.id === pid);
     const face = hasArt(p.hero); const cos = cosOf(pid); const fr = cos.frame;
     const pv = shownPv(p);
-    return `<div class="fig hero ${face ? 'face' : ''} ${pid === S.myId ? 'me' : ''} ${fr ? 'fr' : ''} ${fr && fr.anim ? 'fa-' + fr.anim : ''} ${flash['h' + pid] ? 'hurt' : ''}" data-fid="h${esc(pid)}" data-pv="${pv}" style="background-color:${HEROES[p.hero].color};--hc:${HEROES[p.hero].color};${fr ? `--fc:${fr.color};--fc2:${fr.color2 || fr.color}` : ''}">${face ? `<span class="face-img" style="${faceStyle(p.hero)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : HEROES[p.hero].name[0]}<span class="pv">${pv}</span></div>`;
+    return `<div class="fig hero ${face ? 'face' : ''} ${pid === S.myId ? 'me' : ''} ${fr ? 'fr' : ''} ${fr && fr.anim ? 'fa-' + fr.anim : ''} ${flash['h' + pid] ? 'hurt' : ''}" data-fid="h${esc(pid)}" data-pv="${pv}" style="background-color:${HEROES[p.hero].color};--hc:${HEROES[p.hero].color};${fr ? `--fc:${fr.color};--fc2:${fr.color2 || fr.color}` : ''}">${face ? `<span class="face-img" style="${faceStyle(p.hero, p.evo)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : HEROES[p.hero].name[0]}<span class="pv">${pv}</span></div>`;
   }
   const e = room.enemies.find((x) => { const q = enemyPos(x); return q[0] === c[0] && q[1] === c[1] && !enemyHidden(x); });
   if (e) {
     const name = e.boss ? BOSSES[e.bossId].name : ENEMIES[e.type].name;
     const art = enemyArt(e);
-    if (art) return `<div class="fig enemy art ${e.boss ? 'boss' : ''} ${flash['e' + e.uid] ? 'atk' : ''}" data-fid="e${e.uid}" data-pv="${e.pv}" style="--ec:${ENEMY_COLOR[e.color]};--o:${(e.uid % 7) * -0.37}s" title="${esc(name)}">${artSvg(art, 'tok')}${e.key ? `<span class="g-key">${UI.key}</span>` : ''}<span class="pv">${e.pv}</span></div>`;
+    if (art || PX.foeImg(e)) return `<div class="fig enemy art ${e.boss ? 'boss' : ''} ${flash['e' + e.uid] ? 'atk' : ''}" data-fid="e${e.uid}" data-pv="${e.pv}" style="--ec:${ENEMY_COLOR[e.color]};--o:${(e.uid % 7) * -0.37}s" title="${esc(name)}">${foeArt(e, 'tok')}${e.key ? `<span class="g-key">${UI.key}</span>` : ''}<span class="pv">${e.pv}</span></div>`;
     return `<div class="fig enemy ${e.boss ? 'boss' : ''} ${flash['e' + e.uid] ? 'atk' : ''}" data-fid="e${e.uid}" data-pv="${e.pv}" style="background:${ENEMY_COLOR[e.color]}"><span class="lbl">${esc(name.split(' ')[0].slice(0, 5))}</span><span class="pv">${e.pv}</span></div>`;
   }
   const d = room.drones.find((x) => x.pos[0] === c[0] && x.pos[1] === c[1]);
-  if (d) return `<div class="fig drone art" data-fid="d${d.uid}" data-pv="${d.hp}">${artSvg(DRONE_ART, 'tok')}<span class="pv">${d.hp}</span></div>`;
+  if (d) return `<div class="fig drone art" data-fid="d${d.uid}" data-pv="${d.hp}">${droneArt('tok')}<span class="pv">${d.hp}</span></div>`;
   return '';
 }
 function highlights(me, room) {
@@ -762,6 +772,7 @@ function viewModal(me) {
   if (m === 'sparks') return modal(viewSparks(me));
   if (m === 'foe') return modal(viewFoe(me));
   if (m === 'evolved') return modal(viewEvolved(me));
+  if (m === 'bossintro') { const b = BOSSES[S.state.bossId]; return `<div class="modal-bg bossintro-bg" data-act="close-bg"><div class="bossintro" style="background-image:url(${PX.url(`boss_${S.state.bossId}_scena.jpg`)})"><div class="bi-txt"><div class="kicker">Ponte di comando</div><h1>${esc(b.name)}</h1><button class="btn primary" data-act="close" style="width:100%">Combatti!</button></div></div></div>`; }
   if (m === 'log') return modal(`<div class="kicker">Diario della missione</div><div class="loglist">${S.state.log.slice(-60).reverse().map((l) => `<div class="${l.pid === S.myId ? 'mine' : ''}">${esc(l.t)}</div>`).join('')}</div><button class="btn" data-act="close" style="width:100%;margin-top:12px">Chiudi</button>`);
   if (m === 'menu') return modal(`<div class="kicker">Pausa</div><div class="stack" style="margin-top:10px">
     <button class="btn primary" data-act="close">Riprendi</button>
@@ -796,7 +807,7 @@ function viewBag(me) {
     if (onShop && !key) b += `<button class="btn small warn" data-act="sell" data-i="${i}">Vendi 1 PX</button>`;
     if (canGive && !key) b += allies.map((a) => `<button class="btn small" data-act="give" data-i="${i}" data-to="${esc(a.id)}">Dai a ${esc(a.name)}</button>`).join('');
     if (!key) b += `<button class="btn small" data-act="discard" data-i="${i}" aria-label="Scarta">Scarta</button>`;
-    return `<div class="bag-item ${it.eq ? 'eq' : ''}"><i class="bag-ic">${UI[TYPE_ICON[d.type]] || ''}</i><div class="bag-body"><b>${d.name}</b><small>${d.text}</small>${b ? `<div class="bag-btns">${b}</div>` : ''}</div></div>`;
+    return `<div class="bag-item ${it.eq ? 'eq' : ''}"><i class="bag-ic ${PX.itemImg(it.id) ? 'has-pic' : ''}">${PX.itemImg(it.id) || UI[TYPE_ICON[d.type]] || ''}</i><div class="bag-body"><b>${d.name}</b><small>${d.text}</small>${b ? `<div class="bag-btns">${b}</div>` : ''}</div></div>`;
   };
   const slot = (ty, label) => {
     const i = me.items.findIndex((x) => x.eq && ITEMS[x.id].type === ty);
@@ -837,7 +848,7 @@ function viewFoe(me) {
   const inRange = E.attackTargets(st, me).includes(e.uid);
   const extra = e.boss ? `<b>Fase ${room.phase2 ? '2' : '1'}:</b> ${esc(room.phase2 ? d.f2 : d.f1)}` : esc(d.text);
   const stat = (k, v, label, note) => `<div class="foe-st">${ic(k)}<b>${v}</b><span>${label}</span><small>${note}</small></div>`;
-  return `<div class="foe-head" style="--ec:${ENEMY_COLOR[e.color]}"><span class="foe-art">${artSvg(enemyArt(e))}</span>
+  return `<div class="foe-head" style="--ec:${ENEMY_COLOR[e.color]}"><span class="foe-art">${foeArt(e)}</span>
       <div><div class="kicker">${e.boss ? 'Boss' : d.fam + (d.tier === 'elite' ? ' · élite' : '')}</div><h2>${esc(d.name)}</h2><div class="g-foe-hp big">${hpBar(e.pv, e.pvMax)} PV</div></div></div>
     <div class="foe-grid">${stat('vel', es.vel, 'Velocità', 'quanto si muove')}${stat('att', es.att, 'Attacco', 'si somma agli altri, ÷ tua Difesa')}${stat('dif', es.dif, 'Difesa', `${cost} Attacco = 1 danno`)}${stat('gitt', es.gitt, 'Gittata', 'distanza di tiro')}</div>
     <div class="foe-ab">${extra}</div>
@@ -847,7 +858,7 @@ function viewFoe(me) {
 }
 function viewEvolved(me) {
   const f = E.heroForm(me); const h = HEROES[me.hero];
-  return `<div class="evo-show">${hasArt(me.hero) ? `<div class="portrait big evo-glow" style="${portraitStyle(me.hero)};--hc:${h.color};${skinCss(me.hero)}"></div>` : ''}
+  return `<div class="evo-show">${hasArt(me.hero) ? `<div class="portrait big evo-glow" style="${portraitStyle(me.hero, true)};--hc:${h.color};${skinCss(me.hero)}"></div>` : ''}
     <div class="kicker">Evoluzione!</div><h2>${esc(E.heroName(me))}</h2>
     <p>PV pieni (${me.pv}). Nuova abilità: <b>${esc(f.ability.name)}</b>. ${esc(f.ability.text)}</p>
     <p class="sub">${esc(f.talent.name)}: ${esc(f.talent.text)}</p>
@@ -856,7 +867,7 @@ function viewEvolved(me) {
 function viewSheet(me) {
   const h = HEROES[me.hero]; const f = E.heroForm(me);
   const ups = Object.entries(me.up).filter(([, v]) => v).map(([k, v]) => `${STAT_LABEL[k]} +${v}`).join(', ');
-  return `${hasArt(me.hero) ? `<div class="portrait big" style="${portraitStyle(me.hero)};--hc:${h.color};${skinCss(me.hero)}"></div>` : ''}<div class="kicker">${me.evo ? 'Forma evoluta' : 'Forma base'}</div><h2 style="margin:4px 0 8px">${E.heroName(me)}</h2>
+  return `${hasArt(me.hero) ? `<div class="portrait big" style="${portraitStyle(me.hero, me.evo)};--hc:${h.color};${skinCss(me.hero)}"></div>` : ''}<div class="kicker">${me.evo ? 'Forma evoluta' : 'Forma base'}</div><h2 style="margin:4px 0 8px">${E.heroName(me)}</h2>
     ${statRow(f, me.up)}
     ${ups ? `<p class="sub">Potenziamenti: ${ups}.</p>` : ''}
     <p><b style="color:var(--cyan)">${f.ability.name}</b> (una volta per turno, 1 Ossigeno): ${f.ability.text}</p>
@@ -866,10 +877,10 @@ function viewSheet(me) {
 }
 // ---------- legenda e guida ----------
 const MINI = {
-  hero: '<div class="fig hero me" style="background:#4FD1C5">U<span class="pv">6</span></div>',
-  enemy: `<div class="fig enemy art" style="--ec:#E5484D">${artSvg(ENEMY_ART.segugio, 'tok')}<span class="pv">1</span></div>`,
-  boss: `<div class="fig enemy art boss" style="--ec:#C4501F">${artSvg(BOSS_ART.vharok, 'tok')}</div>`,
-  drone: `<div class="fig drone art">${artSvg(DRONE_ART, 'tok')}<span class="pv">1</span></div>`,
+  hero: () => '<div class="fig hero me" style="background:#4FD1C5">U<span class="pv">6</span></div>',
+  enemy: () => `<div class="fig enemy art" style="--ec:#E5484D">${foeArt({ type: 'segugio' }, 'tok')}<span class="pv">1</span></div>`,
+  boss: () => `<div class="fig enemy art boss" style="--ec:#C4501F">${foeArt({ boss: true, bossId: 'vharok' }, 'tok')}</div>`,
+  drone: () => `<div class="fig drone art">${droneArt('tok')}<span class="pv">1</span></div>`,
 };
 const LEGEND = [
   { g: 'Oggetti: entraci sopra', items: [
@@ -906,11 +917,11 @@ const LEGEND = [
   ] },
 ];
 function legendIcon(k) {
-  if (k === 'mhero' && S.art) return `<div class="lg-cell"><div class="fig hero face me" style="${faceStyle('ursa')};--hc:#4FD1C5"><span class="pv">6</span></div></div>`;
-  if (k === 'K') return `<div class="lg-cell"><i class="gi cellkey">${UI.key}</i></div>`;
-  if (k[0] === 'm') return `<div class="lg-cell">${MINI[k.slice(1)]}</div>`;
-  if (k[0] === 't') return `<div class="lg-cell cell ${k === 'tentry' ? 'entry' : k.slice(1)}" style="${k === 'tentry' ? cellTile('', 0, 0) : cellTile(k.slice(1), 0, 0)}"></div>`;
-  if (k === 'X' && S.art) return `<div class="lg-cell cell" style="${tileStyle(TILE.X)}"></div>`;
+  if (k === 'mhero' && hasArt('ursa')) return `<div class="lg-cell"><div class="fig hero face me" style="${faceStyle('ursa')};--hc:#4FD1C5"><span class="pv">6</span></div></div>`;
+  if (k === 'K') return `<div class="lg-cell">${PX.objImg('K', 'obj') || `<i class="gi cellkey">${UI.key}</i>`}</div>`;
+  if (k[0] === 'm') return `<div class="lg-cell">${MINI[k.slice(1)]()}</div>`;
+  if (k[0] === 't') return `<div class="lg-cell cell ${k === 'tentry' ? 'entry' : k.slice(1)}" style="${k === 'tentry' ? cellTile('', 0, 0, { entry: true }) : cellTile(k.slice(1), 0, 0)}"></div>`;
+  if (k === 'X' && (S.art || PX.has('casella_ostacolo.jpg'))) return `<div class="lg-cell cell" style="${cellTile('X', 0, 0)}"></div>`;
   if (k[0] === 'h') return `<div class="lg-cell cell ${k.slice(1)}" style="${cellTile('', 1, 0)}"></div>`;
   return `<div class="lg-cell">${svg(k)}</div>`;
 }
@@ -978,7 +989,7 @@ function rewardIcon(r) {
   else if (r.cat === 'frame') inner = `<span class="rf ${r.anim ? 'fa-' + r.anim : ''}" style="--fc:${r.color || '#E6EDF5'};--fc2:${r.color2 || r.color || '#E6EDF5'}"></span>`;
   else if (r.cat === 'board') inner = `<span class="rb" style="background:${r.color || '#57D5E6'}"><i></i><i></i><i></i><i></i></span>`;
   else if (r.cat === 'music') inner = NOTE;
-  else if (r.cat === 'skin') inner = S.art ? `<span class="rs" style="${faceStyle(r.hero)};filter:${r.filter}"></span>` : `<span class="rs" style="background:${HEROES[r.hero].color};filter:${r.filter}"></span>`;
+  else if (r.cat === 'skin') inner = hasArt(r.hero) ? `<span class="rs" style="${faceStyle(r.hero)};filter:${r.filter}"></span>` : `<span class="rs" style="background:${HEROES[r.hero].color};filter:${r.filter}"></span>`;
   else if (r.cat === 'legend') inner = STAR;
   else inner = `<span class="rt" style="${r.hero ? 'color:' + HEROES[r.hero].color : ''}">Aa</span>`;
   return `<div class="ricon">${inner}</div>`;
@@ -1023,7 +1034,7 @@ function viewStore() {
   if (tab === 'items') {
     body = `<p class="sub">Ogni Reperto che trovi in partita resta registrato qui. Quelli con il lucchetto non li hai ancora trovati.</p><div class="itemgrid">${Object.entries(ITEMS).map(([id, d]) => {
       const f = P.isFound(id);
-      return `<div class="sitem ${f ? '' : 'locked'}"><i class="bag-ic">${f ? UI[TYPE_ICON[d.type]] || '' : LOCK}</i><div><b>${f ? esc(d.name) : '???'}</b><small>${f ? esc(d.text) : `${esc(TYPE_NAME[d.type] || 'Reperto')} · trovalo negli scrigni, dal Mercante o nelle stanze`}</small></div></div>`;
+      return `<div class="sitem ${f ? '' : 'locked'}"><i class="bag-ic ${f && PX.itemImg(id) ? 'has-pic' : ''}">${f ? PX.itemImg(id) || UI[TYPE_ICON[d.type]] || '' : LOCK}</i><div><b>${f ? esc(d.name) : '???'}</b><small>${f ? esc(d.text) : `${esc(TYPE_NAME[d.type] || 'Reperto')} · trovalo negli scrigni, dal Mercante o nelle stanze`}</small></div></div>`;
     }).join('')}</div>`;
   } else {
     const cell = (r) => {
@@ -1221,6 +1232,7 @@ function render() {
   if (S.ui.modal === 'drop') html += modal(`<div class="kicker">Abbandonare la partita?</div><p>La partita salvata verrà cancellata. L'esperienza del Pass già guadagnata resta tua.</p><div class="row"><button class="btn warn" data-act="drop-yes" style="flex:1">Abbandona</button><button class="btn" data-act="close" style="flex:1">Annulla</button></div>`);
   autosave();
   music(musicFor());
+  setBackdrop();
   document.body.classList.toggle('ingame', html.startsWith('<div class="g">'));
   document.body.classList.toggle('onhome', S.screen === 'home');
   const before = fxCapture();
@@ -1234,6 +1246,29 @@ function render() {
   const log = document.getElementById('log'); if (log) log.scrollTop = log.scrollHeight;
   const nm = document.getElementById('nm'); if (nm) nm.addEventListener('input', () => { S.name = nm.value; store.set('zoo_name', nm.value); });
   const cd = document.getElementById('code'); if (cd) cd.addEventListener('input', () => { S.code = cd.value.toUpperCase(); });
+}
+
+// sfondo illustrato della schermata (cartella art/): cambia con la schermata e con la fase della partita
+function backdropFor() {
+  if (S.screen === 'pass' || S.screen === 'store') return 'sfondo_pass.jpg';
+  if (S.screen !== 'game' || !S.state) return 'sfondo_menu.jpg';
+  const st = S.state;
+  if (st.phase === 'won') return 'sfondo_vittoria.jpg';
+  if (st.phase === 'lost') return 'sfondo_sconfitta.jpg';
+  if (st.phase === 'boss' || st.bossRoom) return `boss_${st.bossId}_scena.jpg`;
+  const me = myPlayer();
+  if (me && me.stage === 'wait') return 'sfondo_ascensore.jpg';
+  return 'sfondo_partita.jpg';
+}
+function setBackdrop() {
+  let el = document.getElementById('bgpic');
+  if (!el) { el = document.createElement('div'); el.id = 'bgpic'; document.body.prepend(el); }
+  const key = backdropFor(); const src = PX.bgFor(key) || (key !== 'sfondo_partita.jpg' && key.startsWith('boss_') ? PX.bgFor('sfondo_partita.jpg') : null);
+  if (el.dataset.k === (src || '')) return;
+  el.dataset.k = src || '';
+  el.className = src ? 'on ' + key.replace(/\..*/, '').replace(/_/g, '-') : '';
+  el.style.backgroundImage = src ? `url(${src})` : 'none';
+  document.body.classList.toggle('pics', !!src);
 }
 
 // la griglia occupa tutto lo spazio libero restando quadrata
