@@ -162,7 +162,7 @@ export const ITEMS = {
   chiave: { name: 'Chiave dello scrigno', type: 'chiave', text: 'Apre uno scrigno sigillato: entra nella sua casella. Non occupa posto nello zaino.', value: 0 },
   esca: { name: 'Esca dei Venatori!', type: 'trappola', text: 'Compare un Trappolatore. Poi peschi un altro Reperto.', value: 0 },
 };
-export const ITEM_DECK = ['blaster', 'lama', 'lama', 'artigli', 'scudo', 'scudo', 'eso', 'jetpack', 'stim', 'stim', 'nano', 'siero', 'bombola', 'bombola', 'granata', 'cristallo', 'occhio', 'esca'];
+export const ITEM_DECK = ['blaster', 'blaster', 'lama', 'lama', 'artigli', 'artigli', 'scudo', 'scudo', 'eso', 'eso', 'jetpack', 'jetpack', 'stim', 'stim', 'nano', 'siero', 'bombola', 'bombola', 'granata', 'cristallo', 'occhio', 'esca'];
 
 export const ALARMS = [
   { id: 'rinforzi', name: 'Rinforzi', text: 'Compare un nemico del Ponte attuale.' },

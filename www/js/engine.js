@@ -73,10 +73,11 @@ export function heroStats(s, p, room) {
   const st = { vel: f.vel + u.vel, att: f.att + u.att, dif: f.dif + u.dif, gitt: f.gitt + u.gitt, flying: !!f.flying, jumper: !!f.jumper };
   for (const it of p.items) {
     if (!it.eq) continue;
-    if (it.id === 'lama' && !p.weaponOff) st.att += 1;
-    if (it.id === 'blaster' && !p.weaponOff) st.gitt += 2;
-    if (it.id === 'eso') st.dif += 1;
-    if (it.id === 'jetpack') { st.vel += 1; st.flying = true; }
+    const lv = lvOf(it);
+    if (it.id === 'lama' && !p.weaponOff) st.att += lv;
+    if (it.id === 'blaster' && !p.weaponOff) st.gitt += 1 + lv;
+    if (it.id === 'eso') st.dif += lv;
+    if (it.id === 'jetpack') { st.vel += lv; st.flying = true; }
   }
   if (room) {
     if (room.flags.blackout) st.gitt = Math.min(st.gitt, 3);
@@ -87,6 +88,31 @@ export function heroStats(s, p, room) {
   return st;
 }
 const hasEq = (p, id) => p.items.some((it) => it.eq && it.id === id && !it.ex);
+const eqOf = (p, id) => p.items.find((it) => it.eq && it.id === id && !it.ex);
+
+// ---------- livelli dei Reperti: due armi o corazze uguali si fondono in una più forte ----------
+export const MAX_LV = 2;
+export const MERGE_TYPES = ['arma', 'corazza'];
+export const lvOf = (it) => (it && it.lv) || 1;
+const ROMAN = ['', '', ' II', ' III'];
+export const itemName = (id, lv = 1) => ITEMS[id].name + (ROMAN[lv] || '');
+export function itemText(id, lv = 1) {
+  if (lv <= 1) return ITEMS[id].text;
+  switch (id) {
+    case 'lama': return `Attacco +${lv}.`;
+    case 'blaster': return `Gittata +${lv + 1}.`;
+    case 'artigli': return `Il primo danno di ogni turno ti costa ${lv} Attacco in meno (mai meno di 1).`;
+    case 'eso': return `Difesa +${lv}.`;
+    case 'jetpack': return `Velocità +${lv} e Volante.`;
+    case 'scudo': return `Annulla tutti i danni di un turno nemico. Regge ${lv} volte, poi si consuma.`;
+    default: return ITEMS[id].text;
+  }
+}
+// indice di un Reperto uguale (stesso tipo e livello) con cui fondere quello in posizione idx, oppure -1
+export function mergeTwin(p, idx) {
+  const it = p.items[idx]; if (!it || !MERGE_TYPES.includes(ITEMS[it.id].type) || lvOf(it) >= MAX_LV) return -1;
+  return p.items.findIndex((x, j) => j !== idx && x.id === it.id && lvOf(x) === lvOf(it));
+}
 export const turnOf = (room, pid) => room && room.hs && room.hs[pid];
 
 // ---------- stanza ----------
@@ -256,7 +282,7 @@ function trimItems(s, p) {
   else if (!over && p.pending && p.pending.type === 'drop') p.pending = null;
 }
 // un oggetto usato o consumato sparisce dallo zaino (e torna negli scarti, tranne le chiavi)
-function removeItem(s, p, entry) { const i = p.items.indexOf(entry); if (i < 0) return; p.items.splice(i, 1); if (!isKey(entry)) s.decks.itemsD.push(entry.id); }
+function removeItem(s, p, entry) { const i = p.items.indexOf(entry); if (i < 0) return; p.items.splice(i, 1); if (!isKey(entry)) for (let k = 0; k < lvOf(entry); k++) s.decks.itemsD.push(entry.id); }
 function giveKey(s, p, why) { p.items.push({ id: 'chiave', eq: false, ex: false }); log(s, `${why}: ${p.name} prende una Chiave (è nello zaino).`, p.id); }
 // ogni scrigno sigillato ha la sua chiave: la porta un nemico del modulo (o è a terra se non ci sono nemici)
 function assignKeys(s, room) {
@@ -482,7 +508,11 @@ function monsterPhase(s, room) {
     if (dmg >= 2 && p.hero === 'ursa') {
       if ((room.perCombat['ursa' + pid] || 0) < (p.evo ? 2 : 1)) { room.perCombat['ursa' + pid] = (room.perCombat['ursa' + pid] || 0) + 1; dmg -= 1; note += ' Pelle di quercia −1.'; }
     }
-    if (dmg > 0) { const sc = p.items.find((x) => x.id === 'scudo' && x.eq && !x.ex); if (sc) { removeItem(s, p, sc); dmg = 0; note += ' Lo Scudo energetico assorbe tutto e si consuma.'; } }
+    if (dmg > 0) {
+      const sc = p.items.find((x) => x.id === 'scudo' && x.eq && !x.ex);
+      if (sc && lvOf(sc) > 1) { sc.lv = lvOf(sc) - 1; s.decks.itemsD.push('scudo'); dmg = 0; note += ` Lo Scudo energetico assorbe tutto (regge ancora ${sc.lv} ${sc.lv > 1 ? 'volte' : 'volta'}).`; }
+      else if (sc) { removeItem(s, p, sc); dmg = 0; note += ' Lo Scudo energetico assorbe tutto e si consuma.'; }
+    }
     if (dmg > 0 && es.some((e) => (e.boss ? BOSSES[e.bossId].contagio : ENEMIES[e.type].contagio))) dmg += contagio(s, p);
     if (dmg > 0 && p.hero !== 'rakka') {
       if (es.some((e) => !e.boss && ENEMIES[e.type].net)) { if (t) t.netNext = true; note += ' Sei nella Rete.'; }
@@ -682,7 +712,7 @@ export function isMyTurn(s, p) {
 
 function act(s, p, a) {
   // con lo zaino pieno puoi anche usare, equipaggiare o scartare per fare posto
-  const freeUp = p.pending && p.pending.type === 'drop' && ['use', 'equip', 'discard'].includes(a.type);
+  const freeUp = p.pending && p.pending.type === 'drop' && ['use', 'equip', 'discard', 'merge'].includes(a.type);
   if (p.pending && a.type !== 'answer' && !freeUp) return 'Rispondi prima alla scelta in sospeso.';
   if (a.type === 'answer') return answer(s, p, a);
   if (a.type === 'choose') {
@@ -699,13 +729,14 @@ function act(s, p, a) {
     evolve(s, p); return;
   }
   if (a.type === 'equip') return equip(s, p, a.idx);
-  if (a.type === 'discard') { const it = p.items[a.idx]; if (!it) return; removeItem(s, p, it); log(s, `${p.name} scarta ${ITEMS[it.id].name}.`, p.id); return; }
+  if (a.type === 'merge') return merge(s, p, a.idx);
+  if (a.type === 'discard') { const it = p.items[a.idx]; if (!it) return; removeItem(s, p, it); log(s, `${p.name} scarta ${itemName(it.id, lvOf(it))}.`, p.id); return; }
   if (a.type === 'give') {
     const to = findPlayer(s, a.to); const it = p.items[a.idx];
     if (!to || !it || to === p) return 'Non valido.';
     if (p.hero !== 'brann' && !(p.stage === 'wait' && to.stage === 'wait')) return 'Puoi scambiare Reperti solo all\'Ascensore (Brann sempre).';
     p.items.splice(a.idx, 1); it.eq = false; to.items.push(it); trimItems(s, to);
-    log(s, `${p.name} dà ${ITEMS[it.id].name} a ${to.name}.`, p.id); return;
+    log(s, `${p.name} dà ${itemName(it.id, lvOf(it))} a ${to.name}.`, p.id); return;
   }
   const room = roomOf(s, p);
   if (!room) return 'Non sei in una stanza.';
@@ -832,7 +863,7 @@ function act(s, p, a) {
 export function attackCost(s, p, room, e) {
   const t = room.hs[p.id];
   let c = enemyStats(s, room, e).dif;
-  if (hasEq(p, 'artigli') && !p.weaponOff && t && !t.art) c -= 1;
+  const ar = eqOf(p, 'artigli'); if (ar && !p.weaponOff && t && !t.art) c -= lvOf(ar);
   return Math.max(1, c);
 }
 
@@ -858,7 +889,7 @@ function answer(s, p, a) {
   if (pd.type === 'drop') {
     const it = p.items[a.idx];
     if (!it || isKey(it)) return 'Scegli il Reperto da lasciare.';
-    removeItem(s, p, it); log(s, `Zaino pieno: ${p.name} lascia ${ITEMS[it.id].name}.`, p.id);
+    removeItem(s, p, it); log(s, `Zaino pieno: ${p.name} lascia ${itemName(it.id, lvOf(it))}.`, p.id);
     p.pending = null; trimItems(s, p); return;
   }
   if (pd.type === 'shopItem') {
@@ -889,15 +920,23 @@ function shop(s, p, room, a) {
     }
     if (!room.stock[cell].length) return 'Il Mercante ha venduto tutto.';
     p.pending = { type: 'shopItem', cell, options: room.stock[cell].slice() };
-  } else if (a.what === 'sell') { const it = p.items[a.idx]; if (!it) return; removeItem(s, p, it); gainPx(s, p, 1); log(s, `${p.name} vende ${ITEMS[it.id].name}.`, p.id); }
+  } else if (a.what === 'sell') { const it = p.items[a.idx]; if (!it) return; removeItem(s, p, it); gainPx(s, p, 1); log(s, `${p.name} vende ${itemName(it.id, lvOf(it))}.`, p.id); }
 }
 
+function merge(s, p, idx) {
+  const j = mergeTwin(p, idx); if (j < 0) return 'Serve un altro Reperto uguale, dello stesso livello (massimo livello II).';
+  const a = p.items[idx], b = p.items[j];
+  const keep = b.eq ? b : a, gone = keep === a ? b : a;
+  keep.lv = lvOf(a) + 1; keep.ex = false;
+  p.items.splice(p.items.indexOf(gone), 1);
+  log(s, `${p.name} fonde due ${ITEMS[a.id].name}: ora ha ${itemName(a.id, keep.lv)} (${itemText(a.id, keep.lv)})`, p.id);
+}
 function equip(s, p, idx) {
   const it = p.items[idx]; if (!it) return;
   const ty = ITEMS[it.id].type; if (!['arma', 'corazza', 'artefatto'].includes(ty)) return 'Non si equipaggia.';
   for (const x of p.items) if (x.eq && ITEMS[x.id].type === ty) x.eq = false;
   it.eq = true; trimItems(s, p);
-  log(s, `${p.name} equipaggia ${ITEMS[it.id].name}.`, p.id);
+  log(s, `${p.name} equipaggia ${itemName(it.id, lvOf(it))}.`, p.id);
 }
 
 // ---------- abilità (1 per turno, costano 1 Ossigeno, non costano Velocità né Attacco) ----------

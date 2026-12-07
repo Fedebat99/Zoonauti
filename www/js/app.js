@@ -3,6 +3,7 @@ import * as E from './engine.js';
 import { HEROES, ENEMIES, BOSSES, MODULES, ITEMS, STAT_MAX } from './data.js';
 import { hostParty, joinParty } from './net.js';
 import { ENEMY_ART, BOSS_ART, DRONE_ART, OBJ_ART, artSvg } from './art.js';
+import { viewTutorial } from './tutorial.js';
 import { unlockAudio, sfx, music, audioPrefs, setAudioPrefs, TRACKS } from './audio.js';
 import * as P from './pass.js';
 import * as PX from './pics.js';
@@ -363,6 +364,7 @@ function viewHome() {
     <button class="btn" data-act="go-join">Unisciti con un codice</button>
     ${S.err ? `<div class="center" style="color:var(--rosso)">${esc(S.err)}</div>` : ''}
     <div class="card passcard" data-act="pass"><div class="row" style="justify-content:space-between;gap:10px">${heroFace(S.passHero, 'pface')}<div style="flex:1"><div class="kicker">Pass di ${HEROES[S.passHero].name}</div><div class="sub">Un pass per ogni eroe · premi per sempre</div></div><div class="passlv">${P.heroLevel(S.passHero)}<span>/100</span></div></div>${xpBar(S.passHero)}</div>
+    <button class="btn tutbtn" data-act="tutorial"><b>Tutorial completo</b><small>Impara tutte le regole, capitolo per capitolo</small></button>
     <button class="btn storebtn" data-act="store">${STORE_IC}<span><b>Magazzino</b><small>${P.owned().title.length + P.owned().dice.length + P.owned().frame.length + P.owned().board.length + P.owned().music.length + P.owned().skin.length - 5} premi sbloccati · ${Object.keys(ITEMS).filter(P.isFound).length}/${Object.keys(ITEMS).length} Reperti</small></span></button>
     <div class="row"><button class="btn small" data-act="rules" style="flex:1">Come si gioca</button><button class="btn small" data-act="legend" style="flex:1">Legenda</button><button class="btn small" data-act="settings" style="flex:1">Audio</button></div>
   </div>`;
@@ -759,12 +761,13 @@ function viewModal(me) {
     }
     if (me.pending.type === 'drop') {
       const list = me.items.map((it, i) => [it, i]).filter(([it]) => ITEMS[it.id].type !== 'chiave');
-      return modal(`<div class="kicker">Zaino pieno</div><p>Nello zaino hai più di ${E.BAG_SLOTS} Reperti. Fai posto: usa un consumabile, equipaggia un oggetto oppure lasciane uno.</p>${list.map(([it, i]) => { const d = ITEMS[it.id];
+      return modal(`<div class="kicker">Zaino pieno</div><p>Nello zaino hai più di ${E.BAG_SLOTS} Reperti. Fai posto: usa un consumabile, fondi due doppioni, equipaggia un oggetto oppure lasciane uno.</p>${list.map(([it, i]) => { const d = ITEMS[it.id];
         let bt = '';
         if (d.type === 'consumabile' && it.id !== 'granata') bt += `<button class="btn small primary" data-act="use" data-i="${i}">Usa</button>`;
         if (['arma', 'corazza', 'artefatto'].includes(d.type) && !it.eq) bt += `<button class="btn small" data-act="equip" data-i="${i}">Equipaggia</button>`;
+        if (E.mergeTwin(me, i) > i) bt += `<button class="btn small fuse" data-act="merge" data-i="${i}">Fondi</button>`;
         bt += `<button class="btn small warn" data-act="drop-item" data-i="${i}">Lascia</button>`;
-        return `<div class="item"><i class="bag-ic ${PX.itemImg(it.id) ? 'has-pic' : ''}">${PX.itemImg(it.id) || UI[TYPE_ICON[d.type]] || ''}</i><div style="flex:1;min-width:0"><div class="iname">${d.name} ${typeTag(d.type)}${it.eq ? ' <small>(equipaggiato)</small>' : ''}</div><div class="itext">${d.text}</div></div><div class="drop-btns">${bt}</div></div>`; }).join('')}`, false);
+        return `<div class="item"><i class="bag-ic ${PX.itemImg(it.id) ? 'has-pic' : ''}">${PX.itemImg(it.id) || UI[TYPE_ICON[d.type]] || ''}</i><div style="flex:1;min-width:0"><div class="iname">${E.itemName(it.id, E.lvOf(it))} ${typeTag(d.type)}${lvTag(it)}${it.eq ? ' <small>(equipaggiato)</small>' : ''}</div><div class="itext">${E.itemText(it.id, E.lvOf(it))}</div></div><div class="drop-btns">${bt}</div></div>`; }).join('')}`, false);
     }
   }
   if (!m) return '';
@@ -786,7 +789,8 @@ function viewModal(me) {
   if (m === 'menu') return modal(`<div class="kicker">Pausa</div><div class="stack" style="margin-top:10px">
     <button class="btn primary" data-act="close">Riprendi</button>
     <button class="btn" data-act="settings">Audio</button>
-    <button class="btn" data-act="rules">Guida al gioco</button>
+    <button class="btn" data-act="tutorial">Tutorial completo</button>
+    <button class="btn" data-act="rules">Guida rapida</button>
     <button class="btn" data-act="legend">Legenda icone</button>
     <button class="btn" data-act="log">Diario della missione</button>
     ${S.mode === 'host' ? `<div class="sub center">Codice per gli amici: <b class="partycode-sm">${esc(S.code)}</b></div>` : ''}
@@ -818,10 +822,11 @@ function viewBag(me) {
     let b = '';
     if (d.type === 'consumabile' && me.stage !== 'wait') b += `<button class="btn small primary" data-act="use" data-i="${i}">Usa</button>`;
     if (equip && !it.eq) b += `<button class="btn small" data-act="equip" data-i="${i}">Equipaggia</button>`;
+    if (E.mergeTwin(me, i) > i) b += `<button class="btn small fuse" data-act="merge" data-i="${i}">Fondi i doppioni</button>`;
     if (onShop && !key) b += `<button class="btn small warn" data-act="sell" data-i="${i}">Vendi 1 PX</button>`;
     if (canGive && !key) b += allies.map((a) => `<button class="btn small" data-act="give" data-i="${i}" data-to="${esc(a.id)}">Dai a ${esc(a.name)}</button>`).join('');
     if (!key) b += `<button class="btn small" data-act="discard" data-i="${i}" aria-label="Scarta">Scarta</button>`;
-    return `<div class="bag-item ${it.eq ? 'eq' : ''}"><i class="bag-ic ${PX.itemImg(it.id) ? 'has-pic' : ''}">${PX.itemImg(it.id) || UI[TYPE_ICON[d.type]] || ''}</i><div class="bag-body"><b>${d.name} ${typeTag(d.type)}</b><small>${d.text}</small>${b ? `<div class="bag-btns">${b}</div>` : ''}</div></div>`;
+    return `<div class="bag-item ${it.eq ? 'eq' : ''}"><i class="bag-ic ${PX.itemImg(it.id) ? 'has-pic' : ''}">${PX.itemImg(it.id) || UI[TYPE_ICON[d.type]] || ''}</i><div class="bag-body"><b>${E.itemName(it.id, E.lvOf(it))} ${typeTag(d.type)}${lvTag(it)}</b><small>${E.itemText(it.id, E.lvOf(it))}</small>${b ? `<div class="bag-btns">${b}</div>` : ''}</div></div>`;
   };
   const slot = (ty, label) => {
     const i = me.items.findIndex((x) => x.eq && ITEMS[x.id].type === ty);
@@ -834,6 +839,7 @@ function viewBag(me) {
     <div class="bag-sec">Nello zaino <small>${loose.length}/${E.BAG_SLOTS} posti · nulla si equipaggia da solo</small></div>
     ${loose.length ? loose.map(([it, i]) => card(it, i)).join('') : '<p class="sub">Nessun oggetto: raccogli scrigni e Reperti nelle stanze.</p>'}
     ${keys.length ? `<div class="bag-sec">Chiavi <small>non occupano posto</small></div>${card(keys[0][0], keys[0][1]).replace('</b>', ` ×${keys.length}</b>`)}` : ''}
+    <p class="sub">Hai due armi o due corazze uguali? Premi «Fondi i doppioni»: diventano una sola, di livello II, più forte (per esempio Lama al plasma II: Attacco +2).</p>
     <p class="sub">Equipaggia tu armi, corazze e artefatti: senza equipaggiarli non hanno effetto. Usare ed equipaggiare non costa punti. Solo i consumabili usati spariscono.</p>
     <button class="btn" data-act="close" style="width:100%;margin-top:8px">Chiudi</button>`;
 }
@@ -1074,6 +1080,7 @@ function viewStore() {
 }
 const TYPE_NAME = { arma: 'Arma', corazza: 'Corazza', artefatto: 'Artefatto', consumabile: 'Consumabile', chiave: 'Chiave' };
 const typeTag = (t) => `<span class="itag ty-${t}">${TYPE_NAME[t] || 'Reperto'}</span>`;
+const lvTag = (it) => (E.lvOf(it) > 1 ? `<span class="itag lv">Livello ${E.lvOf(it)}</span>` : '');
 
 // ---------- animazioni ----------
 const reduceMotion = (() => { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } })();
@@ -1240,6 +1247,7 @@ function render() {
     case 'game': html = viewGame(); break;
     case 'pass': html = viewPass(); break;
     case 'store': html = viewStore(); break;
+    case 'tutorial': html = viewTutorial(S.ui.tutPage); break;
     default: html = viewHome();
   }
   if (S.screen !== 'game' && S.ui.modal === 'rules') html += modal(viewRules());
@@ -1303,7 +1311,7 @@ app.addEventListener('click', (ev) => {
   const act = el.dataset.act;
   if (act !== 'cell' && act !== 'close-bg' && act !== 'noop') sfx('click');
   if ((act === 'close-bg' || act === 'noop') && ev.target !== el) return;
-  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules', 'legend', 'rule-next', 'rule-prev', 'menu', 'settings', 'to-menu', 'foe', 'sparks', 'log', 'info', 'bag', 'boss-go'].includes(act)) return;
+  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules', 'legend', 'rule-next', 'rule-prev', 'menu', 'settings', 'to-menu', 'foe', 'sparks', 'log', 'info', 'bag', 'boss-go', 'tutorial', 'tut-go', 'tut-index', 'tut-back'].includes(act)) return;
   handle(act, el.dataset);
 });
 function setMode(m) { S.ui.mode = m; S.ui.sel = []; render(); }
@@ -1378,7 +1386,12 @@ function handle(act, ds) {
     case 'drop-item': return send({ type: 'answer', idx: Number(ds.i) });
     case 'buy': if (ds.w === 'item') S.ui.modal = null; return send({ type: 'shop', what: ds.w });
     case 'sell': return send({ type: 'shop', what: 'sell', idx: Number(ds.i) });
+    case 'tutorial': S.tutFrom = S.screen; S.tutModal = S.ui.modal; S.ui.modal = null; S.ui.tutPage = null; S.screen = 'tutorial'; window.scrollTo(0, 0); return render();
+    case 'tut-go': S.ui.tutPage = Number(ds.n); window.scrollTo(0, 0); return render();
+    case 'tut-index': S.ui.tutPage = null; window.scrollTo(0, 0); return render();
+    case 'tut-back': S.screen = S.tutFrom === 'game' && S.state ? 'game' : 'home'; S.ui.modal = S.screen === 'game' ? 'menu' : null; return render();
     case 'equip': return send({ type: 'equip', idx: Number(ds.i) });
+    case 'merge': return send({ type: 'merge', idx: Number(ds.i) });
     case 'discard': return send({ type: 'discard', idx: Number(ds.i) });
     case 'give': return send({ type: 'give', idx: Number(ds.i), to: ds.to });
     case 'use': {
