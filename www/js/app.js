@@ -233,7 +233,7 @@ function resumeGame() {
 // ---------- esperienza del Pass ed effetti sonori, ricavati dai cambiamenti di stato ----------
 function myHero() { const me = myPlayer(); return me ? me.hero : S.passHero; }
 function setPassHero(h) { if (HEROES[h]) { S.passHero = h; store.set('zoo_passhero', h); } }
-function beginRun() { S.runXp = 0; S.runUnlocks = []; S.runHero = myHero(); setPassHero(S.runHero); S.runStartLevel = P.heroLevel(S.runHero); S.snap = snapOf(S.state); S.roll = null; }
+function beginRun() { S.bossSeen = null; S.runXp = 0; S.runUnlocks = []; S.runHero = myHero(); setPassHero(S.runHero); S.runStartLevel = P.heroLevel(S.runHero); S.snap = snapOf(S.state); S.roll = null; }
 function snapOf(st) {
   const me = st && st.players.find((p) => p.id === S.myId); if (!me) return null;
   const room = E.roomOf(st, me);
@@ -344,7 +344,7 @@ function saveCard() {
 }
 function heroDetail(id) {
   const h = HEROES[id];
-  return `<div class="card detail"><b>${h.base.ability.name}</b> · ${h.base.ability.text}<br><b>${h.base.talent.name}</b> · ${h.base.talent.text}<br><span class="muted">Scintilla: ${h.base.spark}</span><br><span class="muted">Evoluto: ${h.evo.name} · ${h.evo.ability.name}</span></div>`;
+  return `<div class="card detail"><b>${h.base.ability.name}</b> · ${h.base.ability.text}<br><b>${h.base.talent.name}</b> · ${h.base.talent.text}<br><span class="muted">Impresa (dà 1 Scintilla): ${h.base.spark}</span><br><span class="muted">Evoluto: ${h.evo.name} · ${h.evo.ability.name}</span></div>`;
 }
 
 function viewHome() {
@@ -448,7 +448,7 @@ function viewGame() {
   if (st.bossRoom || me.stage === 'room') body = viewRoom(me);
   else if (me.stage === 'choose') body = `<div class="g-main">${viewChoose(me)}</div>`;
   else body = `<div class="g-main">${viewWait(me)}</div>`;
-  if (st.phase === 'boss' && S.bossSeen !== st.bossId + st.ponte && PX.has(`boss_${st.bossId}_scena.jpg`) && !me.pending) { S.bossSeen = st.bossId + st.ponte; S.ui.modal = 'bossintro'; }
+  if (st.phase === 'boss' && S.bossSeen !== st.bossId) { S.bossSeen = st.bossId; S.ui.modal = 'bossintro'; S.bossShown = Date.now(); setTimeout(() => sfx('bossin'), 150); }
   const keepModal = ['menu', 'settings', 'rules', 'legend', 'sheet', 'foe', 'sparks', 'log', 'evolved', 'bossintro'].includes(S.ui.modal);
   return `<div class="g">${gameHud(me)}${body}</div>${S.anim && !keepModal ? '' : viewModal(me)}`;
 }
@@ -746,6 +746,7 @@ function stepAnim() {
 // ---------- finestre ----------
 function viewModal(me) {
   const m = S.ui.modal;
+  if (m === 'bossintro') return viewBossIntro();
   if (me.pending) {
     if (me.pending.type === 'reward') {
       const f = E.heroForm(me);
@@ -758,7 +759,12 @@ function viewModal(me) {
     }
     if (me.pending.type === 'drop') {
       const list = me.items.map((it, i) => [it, i]).filter(([it]) => ITEMS[it.id].type !== 'chiave');
-      return modal(`<div class="kicker">Zaino pieno</div><p>Hai più Reperti di quanti ne puoi portare: scegli tu quale lasciare.</p>${list.map(([it, i]) => { const d = ITEMS[it.id]; return `<div class="item"><i class="bag-ic ${PX.itemImg(it.id) ? 'has-pic' : ''}">${PX.itemImg(it.id) || UI[TYPE_ICON[d.type]] || ''}</i><div style="flex:1;min-width:0"><div class="iname">${d.name} ${typeTag(d.type)}${it.eq ? ' <small>(equipaggiato)</small>' : ''}</div><div class="itext">${d.text}</div></div><button class="btn small warn" data-act="drop-item" data-i="${i}">Lascia</button></div>`; }).join('')}`, false);
+      return modal(`<div class="kicker">Zaino pieno</div><p>Nello zaino hai più di ${E.BAG_SLOTS} Reperti. Fai posto: usa un consumabile, equipaggia un oggetto oppure lasciane uno.</p>${list.map(([it, i]) => { const d = ITEMS[it.id];
+        let bt = '';
+        if (d.type === 'consumabile' && it.id !== 'granata') bt += `<button class="btn small primary" data-act="use" data-i="${i}">Usa</button>`;
+        if (['arma', 'corazza', 'artefatto'].includes(d.type) && !it.eq) bt += `<button class="btn small" data-act="equip" data-i="${i}">Equipaggia</button>`;
+        bt += `<button class="btn small warn" data-act="drop-item" data-i="${i}">Lascia</button>`;
+        return `<div class="item"><i class="bag-ic ${PX.itemImg(it.id) ? 'has-pic' : ''}">${PX.itemImg(it.id) || UI[TYPE_ICON[d.type]] || ''}</i><div style="flex:1;min-width:0"><div class="iname">${d.name} ${typeTag(d.type)}${it.eq ? ' <small>(equipaggiato)</small>' : ''}</div><div class="itext">${d.text}</div></div><div class="drop-btns">${bt}</div></div>`; }).join('')}`, false);
     }
   }
   if (!m) return '';
@@ -776,7 +782,6 @@ function viewModal(me) {
   if (m === 'sparks') return modal(viewSparks(me));
   if (m === 'foe') return modal(viewFoe(me));
   if (m === 'evolved') return modal(viewEvolved(me));
-  if (m === 'bossintro') { const b = BOSSES[S.state.bossId]; return `<div class="modal-bg bossintro-bg" data-act="close-bg"><div class="bossintro" style="background-image:url(${PX.url(`boss_${S.state.bossId}_scena.jpg`)})"><div class="bi-txt"><div class="kicker">Ponte di comando</div><h1>${esc(b.name)}</h1><button class="btn primary" data-act="close" style="width:100%">Combatti!</button></div></div></div>`; }
   if (m === 'log') return modal(`<div class="kicker">Diario della missione</div><div class="loglist">${S.state.log.slice(-60).reverse().map((l) => `<div class="${l.pid === S.myId ? 'mine' : ''}">${esc(l.t)}</div>`).join('')}</div><button class="btn" data-act="close" style="width:100%;margin-top:12px">Chiudi</button>`);
   if (m === 'menu') return modal(`<div class="kicker">Pausa</div><div class="stack" style="margin-top:10px">
     <button class="btn primary" data-act="close">Riprendi</button>
@@ -798,6 +803,11 @@ function viewSettings() {
     <button class="btn primary" data-act="close" style="width:100%;margin-top:12px">Fatto</button>`;
 }
 const modal = (inner, closable = true) => `<div class="modal-bg" data-act="${closable ? 'close-bg' : 'noop'}"><div class="modal">${inner}</div></div>`;
+// scena del boss: a tutto schermo, si chiude solo con il pulsante (non con un tocco fuori)
+function viewBossIntro() {
+  const id = S.state.bossId; const b = BOSSES[id];
+  return `<div class="modal-bg bossintro-bg" data-act="noop"><div class="bossintro" style="background-image:url(${PX.url(`boss_${id}_scena.jpg`)})"><div class="bi-txt"><div class="kicker">Ponte di comando · sfida finale</div><h1>${esc(b.name)}</h1><button class="btn primary bi-go" data-act="boss-go" style="width:100%">Combatti!</button></div></div></div>`;
+}
 function viewBag(me) {
   const st = S.state; const room = E.roomOf(st, me);
   const onShop = room && room.objects[E.K(room.heroPos[me.id] || [9, 9])] === 'M' && !room.inCombat && st.phase !== 'boss';
@@ -835,9 +845,10 @@ function viewSparks(me) {
     <div class="sp-meter">${big}<b>${me.evo ? 'Evoluto!' : me.scint + ' / 4'}</b></div>
     <p>Le Scintille sono l'energia dei Precursori. Con <b>4 Scintille</b> ${h.name} si <b>evolve</b> in <b>${esc(ev.name)}</b>: PV pieni, statistiche migliori e la nuova abilità <b>${esc(ev.ability.name)}</b>.</p>
     <div class="bag-sec">Come ottenerle</div>
-    ${row(UI.spark, `Impresa di ${h.name} <em>max 1 per stanza</em>`, esc(h.base.spark))}
-    ${row(UI.lift, 'Ascensore', '+1 Scintilla ogni volta che completi un Ponte.')}
-    ${row(OBJ_ART.A ? artSvg(OBJ_ART.A) : '', 'Altare dei Precursori', 'Offri 2 PV in cambio di 1 Scintilla.')}
+    ${row(UI.spark, `Impresa di ${h.name} <em>il modo principale</em>`, `Ogni eroe ha un'azione speciale tutta sua. Quella di ${h.name} è: <b>${esc(h.base.spark)}</b> Ogni volta che ci riesci guadagni 1 Scintilla, al massimo 1 per stanza.`)}
+    ${row(OBJ_ART.A ? artSvg(OBJ_ART.A) : '', 'Altare dei Precursori', 'Entraci sopra e offri 2 PV in cambio di 1 Scintilla.')}
+    ${row(OBJ_ART.L ? artSvg(OBJ_ART.L) : UI.spark, 'Scrigno sigillato <em>rarissimo</em>', 'Quando lo apri con la Chiave, molto di rado dentro c\'è anche una Scintilla.')}
+    <p class="sub">L'Ascensore non dà Scintille.</p>
     <div class="bag-sec">Attenzione</div>
     <p class="sub">Se inizi il turno su una casella contaminata, o se un nemico Vetrificato ti ferisce, perdi 1 Scintilla (mai sotto 1).</p>
     ${ready ? '<button class="btn primary evo-btn" data-act="evolve">Evolvi ora</button>' : ''}
@@ -876,7 +887,7 @@ function viewSheet(me) {
     ${ups ? `<p class="sub">Potenziamenti: ${ups}.</p>` : ''}
     <p><b style="color:var(--cyan)">${f.ability.name}</b> (una volta per turno, 1 Ossigeno): ${f.ability.text}</p>
     <p><b>${f.talent.name}</b>: ${f.talent.text}</p>
-    ${me.evo ? '' : `<p class="muted">Scintilla (${me.scint}/4): ${h.base.spark}</p>`}
+    ${me.evo ? '' : `<p class="muted"><b>Impresa</b>, la tua azione speciale per guadagnare 1 Scintilla (${me.scint}/4): ${h.base.spark}</p>`}
     <button class="btn" data-act="close" style="width:100%">Chiudi</button>`;
 }
 // ---------- legenda e guida ----------
@@ -898,7 +909,7 @@ const LEGEND = [
     { k: 'Z', name: 'Trappola', how: 'Meglio evitarla: se ci entri, con 1–2 sul dado perdi 1 PV.' },
   ] },
   { g: 'Scrigno sigillato e Chiave', items: [
-    { k: 'L', name: 'Scrigno sigillato', how: 'Si apre solo con la Chiave: entraci sopra e ottieni 2 Reperti. Gekk lo apre anche senza.' },
+    { k: 'L', name: 'Scrigno sigillato', how: 'Si apre solo con la Chiave: entraci sopra e ottieni 2 Reperti, e molto di rado una Scintilla. Gekk lo apre anche senza.' },
     { k: 'K', name: 'Chiave', how: 'La porta un nemico della stanza (ha la chiave d\'oro sul gettone): sconfiggilo e finisce nel tuo zaino.' },
   ] },
   { g: 'Caselle', items: [
@@ -966,7 +977,7 @@ const GUIDE = [
     <p><b>Consiglio:</b> se non riesci a finire i nemici in questo turno, metti un dado alto in Difesa.</p>` },
   { t: 'Abilità e risorse', b: `<p><b>Abilità speciale:</b> una volta per turno, costa 1 Ossigeno, non costa punti. La trovi toccando il nome dell'eroe in alto.</p>
     <p><b>Ossigeno (O₂):</b> 6 per Ponte, ogni stanza costa 1. A 0 perdi PV invece di Ossigeno.</p>
-    <p><b>Scintille ✦:</b> le ottieni con l'impresa del tuo eroe, a ogni Ascensore e all'Altare. Con 4 si illumina il pulsante <b>EVOLVI ORA</b>: toccalo e il tuo eroe si trasforma, più forte e con PV pieni.</p>
+    <p><b>Scintille ✦:</b> le ottieni soprattutto con l'<b>Impresa</b> del tuo eroe, cioè la sua azione speciale (per Kiro: sconfiggere un nemico da lontano), al massimo 1 per stanza. Poi all'<b>Altare</b> (2 PV per 1 Scintilla) e, molto di rado, negli <b>scrigni sigillati</b>. Con 4 si illumina il pulsante <b>EVOLVI ORA</b>: toccalo e il tuo eroe si trasforma, più forte e con PV pieni.</p>
     <p><b>Scrigno sigillato:</b> la Chiave la porta un nemico della stanza (chiave d'oro sul gettone). Sconfiggilo, poi entra nello scrigno.</p>
     <p class="ex"><b>Esempio:</b> Kiro usa «Mira»: 1 danno gratis a un nemico lontano, poi spende l'Attacco su un altro.</p>` },
   { t: 'Dopo lo scontro', b: `<p>Stanza ripulita: scegli <b>+1 a un'abilità</b> (per sempre) <b>oppure</b> la <b>cura completa</b>. A volte trovi anche un Reperto.</p>
@@ -1292,7 +1303,7 @@ app.addEventListener('click', (ev) => {
   const act = el.dataset.act;
   if (act !== 'cell' && act !== 'close-bg' && act !== 'noop') sfx('click');
   if ((act === 'close-bg' || act === 'noop') && ev.target !== el) return;
-  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules', 'legend', 'rule-next', 'rule-prev', 'menu', 'settings', 'to-menu', 'foe', 'sparks', 'log', 'info', 'bag'].includes(act)) return;
+  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules', 'legend', 'rule-next', 'rule-prev', 'menu', 'settings', 'to-menu', 'foe', 'sparks', 'log', 'info', 'bag', 'boss-go'].includes(act)) return;
   handle(act, el.dataset);
 });
 function setMode(m) { S.ui.mode = m; S.ui.sel = []; render(); }
@@ -1334,6 +1345,7 @@ function handle(act, ds) {
     case 'start-solo': S.lastEv = 0; return startSolo();
     case 'start-party': S.lastEv = 0; return startParty();
     case 'close': case 'close-bg': S.ui.modal = null; return render();
+    case 'boss-go': if (Date.now() - (S.bossShown || 0) < 900) return; S.ui.modal = null; return render();
     case 'sheet': S.ui.modal = 'sheet'; return render();
     case 'bag': S.ui.modal = 'bag'; return render();
     case 'shop': S.ui.modal = 'shop'; return render();

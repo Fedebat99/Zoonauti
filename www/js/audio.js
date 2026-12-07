@@ -80,6 +80,12 @@ const SFX = {
   defeat: () => seq([67, 63, 60, 55, 51, 48], 0.22, { type: 'sawtooth', vol: 0.1, dur: 0.45, cut: 1200 }),
   levelup: () => { seq([72, 76, 79, 84, 88], 0.08, { type: 'square', vol: 0.09, dur: 0.25, cut: 3500 }); noise(0.6, { freq: 7000, q: 2, vol: 0.06 }); },
   xp: () => tone(1760, 0.06, { type: 'sine', vol: 0.06 }),
+  // entrata del boss: colpo profondo, accordo minaccioso che sale e un gong
+  bossin: () => {
+    tone(50, 2.2, { type: 'sine', vol: 0.5, slide: 28 }); noise(1.8, { ftype: 'lowpass', freq: 1200, slide: 80, vol: 0.4 });
+    for (const m of [40, 46, 52, 55]) tone(hz(m), 2.4, { type: 'sawtooth', vol: 0.07, attack: 0.6, cut: 1500, slide: hz(m + 1) });
+    noise(2.5, { when: ctx.currentTime + 0.9, freq: 400, q: 8, vol: 0.18 });
+  },
 };
 export function sfx(name) {
   if (!ctx || !prefs.sfx || ctx.state !== 'running') return;
@@ -99,9 +105,12 @@ export const TRACKS = {
   scontro: { name: 'Allarme rosso', bpm: 132, root: 52, chords: [[0, 3, 7], [0, 3, 7], [-4, 0, 3], [-2, 2, 5]],
     arp: [0, 2, 1, 2, 0, 2, 1, 3, 0, 2, 1, 2, 0, 3, 2, 1], arpType: 'square', arpOct: 24, arpVol: 0.025, bass: [1, _, 1, _, 1, _, 1, 1, 1, _, 1, _, 1, _, 1, 1], bassType: 'sawtooth', pad: 0.02,
     kick: [1, _, _, _, 1, _, _, _, 1, _, _, _, 1, _, _, _], snare: [_, _, _, _, 1, _, _, _, _, _, _, _, 1, _, _, _], hat: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
-  boss: { name: 'Il Ponte di comando', bpm: 144, root: 48, chords: [[0, 3, 7], [1, 5, 8], [0, 3, 7], [-2, 1, 5]],
-    arp: [0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 2, 3, 2], arpType: 'sawtooth', arpOct: 24, arpVol: 0.022, bass: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], bassType: 'sawtooth', pad: 0.03,
-    kick: [1, _, _, 1, 1, _, _, _, 1, _, _, 1, 1, _, 1, _], snare: [_, _, _, _, 1, _, _, _, _, _, _, _, 1, _, _, 1], hat: [_, 1, _, 1, _, 1, _, 1, _, 1, _, 1, _, 1, _, 1] },
+  // sfida al boss: più veloce, più grave e con batteria piena (cassa doppia, rullate, melodia minacciosa)
+  boss: { name: 'Il Ponte di comando', bpm: 168, root: 40, chords: [[0, 3, 7], [1, 5, 8], [0, 3, 7], [-1, 3, 6], [0, 3, 7], [1, 5, 8], [3, 6, 10], [-1, 2, 6]],
+    arp: [0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 2, 3, 2], arpType: 'sawtooth', arpOct: 24, arpVol: 0.034, bass: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], bassType: 'sawtooth', pad: 0.05, padType: 'sawtooth',
+    kick: [1, _, 1, _, 1, _, 1, 1, 1, _, 1, _, 1, 1, 1, _], snare: [_, _, _, _, 1, _, _, _, _, _, _, _, 1, _, 1, 1], hat: [1, _, 1, 1, 1, _, 1, 1, 1, _, 1, 1, 1, _, 1, 1],
+    tom: [_, _, _, _, _, _, _, _, _, _, _, _, _, 1, 1, 1], boom: true, leadType: 'square', leadVol: 0.06,
+    lead: [[12, 0], [13, 4], [12, 8], [7, 12], [10, 16], [12, 24], [15, 28], [13, 32], [12, 36], [10, 40], [7, 44], [8, 48], [7, 52], [6, 56], [7, 60]] },
   // brani sbloccabili con il Pass
   nebulosa: { name: 'Nebulosa', bpm: 70, root: 53, chords: [[0, 4, 7, 11], [5, 9, 12, 16], [2, 5, 9, 12], [-5, -1, 2, 7]],
     arp: [0, _, _, 2, _, _, 1, _, _, 3, _, _, 2, _, _, _], arpType: 'sine', arpOct: 24, arpVol: 0.05, bass: [1, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _], pad: 0.07 },
@@ -133,7 +142,9 @@ export const TRACKS = {
 function scheduleStep(tr, s, t) {
   const bar = Math.floor(s / 16) % tr.chords.length; const ch = tr.chords[bar]; const i = s % 16; const sp = 60 / tr.bpm / 4;
   const o = { bus: trackGain, when: t };
-  if (i === 0 && tr.pad) for (const n of ch) tone(hz(tr.root + 12 + n), sp * 16, { ...o, type: 'triangle', vol: tr.pad, attack: 0.4, cut: 1400 });
+  if (i === 0 && tr.pad) for (const n of ch) tone(hz(tr.root + 12 + n), sp * 16, { ...o, type: tr.padType || 'triangle', vol: tr.pad, attack: 0.4, cut: 1400 });
+  // colpo grave a inizio di ogni giro di accordi
+  if (tr.boom && i === 0 && bar === 0) { tone(55, 1.2, { ...o, type: 'sine', vol: 0.4, slide: 30 }); noise(1.0, { ...o, ftype: 'lowpass', freq: 900, slide: 120, vol: 0.25 }); }
   const a = tr.arp[i];
   if (a != null) {
     const n = ch[a % ch.length] + (a >= ch.length ? 12 : 0);
@@ -147,7 +158,7 @@ function scheduleStep(tr, s, t) {
   if (tr.tom && tr.tom[i]) tone(180, 0.2, { ...o, type: 'sine', vol: 0.22, slide: 90 });
   if (tr.lead) {
     const pos = s % 64; const nt = tr.lead.find((x) => x[1] === pos);
-    if (nt) tone(hz(tr.root + 12 + nt[0]), sp * 3.5, { ...o, type: 'triangle', vol: 0.05, attack: 0.03, cut: 2600 });
+    if (nt) tone(hz(tr.root + 12 + nt[0] + (tr.leadType ? 12 : 0)), sp * 3.5, { ...o, type: tr.leadType || 'triangle', vol: tr.leadVol || 0.05, attack: 0.03, cut: 2600 });
   }
 }
 function startTrack(id) {

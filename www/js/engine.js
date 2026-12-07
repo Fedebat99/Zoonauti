@@ -247,11 +247,13 @@ function drawItem(s, p, silent = false, depth = 0) {
   if (!silent) log(s, `${p.name} trova: ${it.name}${['arma', 'corazza', 'artefatto'].includes(it.type) ? ' (equipaggialo dallo Zaino)' : ''}.`, p.id);
 }
 const isKey = (x) => ITEMS[x.id].type === 'chiave';
-export const BAG_SLOTS = 2; // posti nello zaino per i Reperti non equipaggiati (le chiavi non occupano posto)
+export const BAG_SLOTS = 5; // posti nello zaino per i Reperti non equipaggiati (le chiavi non occupano posto)
 export const looseItems = (p) => p.items.filter((x) => !x.eq && !isKey(x));
 // nessun Reperto sparisce da solo: se lo zaino è troppo pieno il giocatore sceglie cosa lasciare
 function trimItems(s, p) {
-  if (looseItems(p).length > BAG_SLOTS && !p.pending) p.pending = { type: 'drop' };
+  const over = looseItems(p).length > BAG_SLOTS;
+  if (over && !p.pending) p.pending = { type: 'drop' };
+  else if (!over && p.pending && p.pending.type === 'drop') p.pending = null;
 }
 // un oggetto usato o consumato sparisce dallo zaino (e torna negli scarti, tranne le chiavi)
 function removeItem(s, p, entry) { const i = p.items.indexOf(entry); if (i < 0) return; p.items.splice(i, 1); if (!isKey(entry)) s.decks.itemsD.push(entry.id); }
@@ -592,6 +594,8 @@ function enterCell(s, p, room, c) {
       delete room.objects[k];
       if (p.hero !== 'gekk') removeItem(s, p, key);
       log(s, `${p.name} apre lo scrigno sigillato!`, p.id); drawItem(s, p); drawItem(s, p);
+      // rarissimo: negli scrigni sigillati a volte c'è una Scintilla (1 su 12)
+      if (Math.random() < 1 / 12) { if (p.evo) log(s, 'Nello scrigno brilla una Scintilla, ma sei già evoluto.', p.id); else spark(s, p, 'trovata nello scrigno sigillato', true); }
       break;
     }
     case 'O': delete room.objects[k]; p.oss = Math.min(6, p.oss + 2); log(s, `${p.name} trova una bombola: Ossigeno +2.`, p.id); break;
@@ -622,7 +626,6 @@ function checkElevator(s) {
   if (!s.players.every((x) => x.stage === 'wait')) return;
   for (const p of s.players) {
     p.oss = OXYGEN_PER_DECK; p.done = 0;
-    spark(s, p, 'Ascensore', true);
   }
   s.ponte++;
   if (s.ponte > 3) { startBoss(s); return; }
@@ -678,7 +681,9 @@ export function isMyTurn(s, p) {
 }
 
 function act(s, p, a) {
-  if (p.pending && a.type !== 'answer') return 'Rispondi prima alla scelta in sospeso.';
+  // con lo zaino pieno puoi anche usare, equipaggiare o scartare per fare posto
+  const freeUp = p.pending && p.pending.type === 'drop' && ['use', 'equip', 'discard'].includes(a.type);
+  if (p.pending && a.type !== 'answer' && !freeUp) return 'Rispondi prima alla scelta in sospeso.';
   if (a.type === 'answer') return answer(s, p, a);
   if (a.type === 'choose') {
     if (p.stage !== 'choose' || !p.choices.includes(a.mod)) return 'Scelta non valida.';
