@@ -58,7 +58,7 @@ body.pics .home-art { display: none; }
 @keyframes bossin { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; transform: none; } }
 
 /* numero di versione nel menu */
-body.onhome::after { content: 'Versione 2.4 · 7 dic'; }
+body.onhome::after { content: 'Versione 2.5 · 7 dic'; }
 
 /* tipo del Reperto: Arma, Corazza, Artefatto, Consumabile, Chiave */
 .itag { display: inline-block; vertical-align: 2px; margin-left: 4px; padding: 1px 6px; border-radius: 6px; font-size: 10px; font-weight: 800;
@@ -69,3 +69,4 @@ body.onhome::after { content: 'Versione 2.4 · 7 dic'; }
 .itag.ty-consumabile { background: #7FE0A6; }
 .itag.ty-chiave { background: #F2C94C; }
 .modal .item .bag-ic { flex: none; margin-right: 8px; }
+.drop-btns { display: flex; flex-direction: column; gap: 4px; flex: none; margin-left: 6px; }
