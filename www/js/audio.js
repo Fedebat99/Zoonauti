@@ -52,7 +52,8 @@ function noise(dur, o = {}) {
   if (o.slide) f.frequency.exponentialRampToValueAtTime(o.slide, t + dur);
   f.Q.value = o.q || 1;
   const g = ctx.createGain(); const v = o.vol == null ? 0.3 : o.vol;
-  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  if (o.swell) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + dur * 0.92); g.gain.linearRampToValueAtTime(0.0001, t + dur); src.loop = true; }
+  else { g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); }
   src.connect(f); f.connect(g); g.connect(bus);
   src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
 }
@@ -111,6 +112,14 @@ export const TRACKS = {
     kick: [1, _, 1, _, 1, _, 1, 1, 1, _, 1, _, 1, 1, 1, _], snare: [_, _, _, _, 1, _, _, _, _, _, _, _, 1, _, 1, 1], hat: [1, _, 1, 1, 1, _, 1, 1, 1, _, 1, 1, 1, _, 1, 1],
     tom: [_, _, _, _, _, _, _, _, _, _, _, _, _, 1, 1, 1], boom: true, leadType: 'square', leadVol: 0.06,
     lead: [[12, 0], [13, 4], [12, 8], [7, 12], [10, 16], [12, 24], [15, 28], [13, 32], [12, 36], [10, 40], [7, 44], [8, 48], [7, 52], [6, 56], [7, 60]] },
+  // menu principale: epico e arioso, 8 accordi, melodia lunga, campane, colpo grave e onda che sale a fine giro
+  menu: { name: 'Ponte di lancio', bpm: 76, root: 50, chords: [[0, 3, 7], [-4, 0, 3], [3, 7, 10], [-2, 2, 5], [0, 3, 7], [-4, 0, 3], [5, 8, 12], [7, 11, 14]],
+    arp: [0, _, 1, 2, _, 1, 0, _, 1, _, 2, 3, _, 2, 1, _], arpType: 'sine', arpOct: 24, arpVol: 0.03, bell: true,
+    bass: [1, _, _, _, _, _, _, _, 1, _, _, _, _, _, 1, _], pad: 0.055, padType: 'sawtooth', shimmer: 0.014, boom: true, riser: true,
+    kick: [1, _, _, _, _, _, _, _, 1, _, _, _, _, _, _, _], hat: [_, _, _, _, _, _, 1, _, _, _, _, _, _, _, 1, _],
+    leadLen: 128, leadVol: 0.055,
+    lead: [[7, 0, 6], [5, 6, 2], [3, 8, 4], [5, 12, 4], [0, 16, 8], [-2, 24, 4], [0, 28, 4], [3, 32, 6], [5, 38, 2], [7, 40, 8], [10, 48, 8], [7, 56, 8],
+      [12, 64, 6], [10, 70, 2], [7, 72, 8], [5, 80, 6], [7, 86, 2], [10, 88, 8], [10, 96, 6], [12, 102, 2], [14, 104, 4], [12, 108, 4], [13, 112, 8], [16, 120, 8]] },
   // brani sbloccabili con il Pass
   nebulosa: { name: 'Nebulosa', bpm: 70, root: 53, chords: [[0, 4, 7, 11], [5, 9, 12, 16], [2, 5, 9, 12], [-5, -1, 2, 7]],
     arp: [0, _, _, 2, _, _, 1, _, _, 3, _, _, 2, _, _, _], arpType: 'sine', arpOct: 24, arpVol: 0.05, bass: [1, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _], pad: 0.07 },
@@ -143,6 +152,8 @@ function scheduleStep(tr, s, t) {
   const bar = Math.floor(s / 16) % tr.chords.length; const ch = tr.chords[bar]; const i = s % 16; const sp = 60 / tr.bpm / 4;
   const o = { bus: trackGain, when: t };
   if (i === 0 && tr.pad) for (const n of ch) tone(hz(tr.root + 12 + n), sp * 16, { ...o, type: tr.padType || 'triangle', vol: tr.pad, attack: 0.4, cut: 1400 });
+  if (i === 0 && tr.shimmer) for (const n of ch) tone(hz(tr.root + 36 + n), sp * 16, { ...o, type: 'sine', vol: tr.shimmer, attack: 1.2 });
+  if (tr.riser && i === 0 && bar === tr.chords.length - 1) noise(sp * 16, { ...o, ftype: 'bandpass', freq: 300, slide: 5000, q: 2, vol: 0.06, swell: true });
   // colpo grave a inizio di ogni giro di accordi
   if (tr.boom && i === 0 && bar === 0) { tone(55, 1.2, { ...o, type: 'sine', vol: 0.4, slide: 30 }); noise(1.0, { ...o, ftype: 'lowpass', freq: 900, slide: 120, vol: 0.25 }); }
   const a = tr.arp[i];
@@ -157,8 +168,12 @@ function scheduleStep(tr, s, t) {
   if (tr.hat && tr.hat[i]) noise(0.03, { ...o, ftype: 'highpass', freq: 7000, vol: 0.07 });
   if (tr.tom && tr.tom[i]) tone(180, 0.2, { ...o, type: 'sine', vol: 0.22, slide: 90 });
   if (tr.lead) {
-    const pos = s % 64; const nt = tr.lead.find((x) => x[1] === pos);
-    if (nt) tone(hz(tr.root + 12 + nt[0] + (tr.leadType ? 12 : 0)), sp * 3.5, { ...o, type: tr.leadType || 'triangle', vol: tr.leadVol || 0.05, attack: 0.03, cut: 2600 });
+    const pos = s % (tr.leadLen || 64); const nt = tr.lead.find((x) => x[1] === pos);
+    if (nt) {
+      const dur = sp * (nt[2] ? nt[2] - 0.3 : 3.5);
+      tone(hz(tr.root + 12 + nt[0] + (tr.leadType || tr.leadLen ? 12 : 0)), dur, { ...o, type: tr.leadType || 'triangle', vol: tr.leadVol || 0.05, attack: nt[2] ? 0.08 : 0.03, cut: 2600 });
+      if (tr.leadLen) tone(hz(tr.root + 12 + nt[0]), dur, { ...o, type: 'sine', vol: (tr.leadVol || 0.05) * 0.5, attack: 0.1 }); // ottava sotto, più corpo
+    }
   }
 }
 function startTrack(id) {

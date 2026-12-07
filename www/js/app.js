@@ -365,6 +365,7 @@ function cosOf(pid) {
 }
 function musicFor() {
   if ((S.screen === 'pass' || S.screen === 'store') && S.ui.preview) return S.ui.preview;
+  if (S.screen === 'home') return 'menu';
   if (S.screen !== 'game' || !S.state) return 'tema';
   const st = S.state;
   if (st.phase === 'won' || st.phase === 'lost') return null;
@@ -407,25 +408,57 @@ function heroDetail(id) {
   return `<div class="card detail"><b>${h.base.ability.name}</b> · ${h.base.ability.text}<br><b>${h.base.talent.name}</b> · ${h.base.talent.text}<br><span class="muted">Impresa (dà 1 Scintilla): ${h.base.spark}</span><br><span class="muted">Evoluto: ${h.evo.name} · ${h.evo.ability.name}</span></div>`;
 }
 
+// ---------- menu principale ----------
+const HI = {
+  play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>',
+  host: '<svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16.5" cy="9" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 19c.6-3.6 3-5.5 5.5-5.5s4.9 1.9 5.5 5.5M13.5 14.2c.9-.5 1.9-.8 3-.8 2.2 0 4 1.6 4.6 4.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  join: '<svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  book: '<svg viewBox="0 0 24 24"><path d="M4 5.5C6.5 4 9.5 4 12 6c2.5-2 5.5-2 8-.5V19c-2.5-1.5-5.5-1.5-8 .5-2.5-2-5.5-2-8-.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 6v13.5" stroke="currentColor" stroke-width="2"/></svg>',
+  chest: '<svg viewBox="0 0 24 24"><path d="M3 10a5 5 0 0 1 5-5h8a5 5 0 0 1 5 5v9H3z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 11h18" stroke="currentColor" stroke-width="2"/><rect x="10" y="9.5" width="4" height="4" rx="1" fill="currentColor"/></svg>',
+  info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6M12 7.5v.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
+  grid: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  sound: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>',
+};
 function viewHome() {
-  return `<div class="home">
-    <div class="home-art"></div>
-    <div class="logo">ZOONAUTI</div>
-    <div class="tag">Dungeon crawler a dadi sull'Arca dei Precursori</div>
-    ${saveCard()}
-    <div class="card stack">
-      <label class="kicker" for="nm">Il tuo nome</label>
-      <input id="nm" class="field" maxlength="16" value="${esc(S.name)}" placeholder="Nome" autocomplete="off">
-      <div class="sub">Titolo: <b class="titlebadge">${esc(P.equipped('title').name)}</b></div>
+  const hero = S.passHero; const h = HEROES[hero];
+  const pic = PX.heroPic(hero, false); const sv = readSave();
+  const lv = P.heroLevel(hero); const tro = T.count(); const troTot = T.TROPHIES.length;
+  const found = Object.keys(ITEMS).filter(P.isFound).length;
+  const tile = (act, icon, title, sub, cls = '') => `<button class="mtile ${cls}" data-act="${act}"><span class="mt-ic">${icon}</span><span class="mt-tx"><b>${title}</b><small>${sub}</small></span></button>`;
+  return `<div class="home v2" style="--hc:${h.color}">
+    <div class="mh-top">
+      <div class="mh-prof">
+        ${heroFace(hero, 'mh-ava')}
+        <div class="mh-pinfo"><label class="mh-name">${HI.edit}<input id="nm" maxlength="16" value="${esc(S.name)}" placeholder="Il tuo nome" autocomplete="off"></label><span class="mh-title">${esc(P.equipped('title').name)}</span></div>
+      </div>
+      <button class="mh-ibtn" data-act="settings" aria-label="Audio">${HI.sound}</button>
     </div>
-    <button class="btn primary" data-act="go-solo">${readSave() ? 'Nuova partita da solo' : 'Gioca da solo'}</button>
-    <button class="btn" data-act="go-host">Crea partita multigiocatore</button>
-    <button class="btn" data-act="go-join">Unisciti con un codice</button>
+    <div class="mh-hero" data-act="pass">
+      <div class="mh-glow"></div><div class="mh-ring"></div>
+      ${pic ? `<img class="mh-fig" src="${PX.url(pic)}" alt="${h.name}" style="${P.skinFor(hero) ? 'filter:' + P.skinFor(hero).filter : ''}">` : ''}
+      <div class="mh-spark s1"></div><div class="mh-spark s2"></div><div class="mh-spark s3"></div>
+    </div>
+    <div class="mh-logo"><span class="mh-word">ZOONAUTI</span><span class="mh-sub">L'Arca dei Precursori</span></div>
+    ${sv ? (() => { const p = sv.state.players.find((x) => x.id === sv.myId) || sv.state.players[0]; const where = sv.state.phase === 'boss' ? 'Ponte di comando' : 'Ponte ' + ['', 'I', 'II', 'III'][Math.min(3, sv.state.ponte)];
+      return `<div class="mh-save"><div class="mh-sv-t"><small>Partita in corso</small><b>${esc(E.heroName(p))} · ${where}</b></div><button class="mh-cta small" data-act="resume">${HI.play}<span>Continua</span></button><button class="mh-x" data-act="drop-save" aria-label="Abbandona">✕</button></div>`; })() : ''}
+    <button class="mh-cta" data-act="go-solo"><span class="mh-cta-ic">${HI.play}</span><span class="mh-cta-t"><b>${sv ? 'Nuova partita' : 'Gioca'}</b><small>Avventura in solitario</small></span></button>
+    <div class="mh-grid">
+      ${tile('go-host', HI.host, 'Multigiocatore', 'Crea una partita')}
+      ${tile('go-join', HI.join, 'Unisciti', 'Con un codice')}
+    </div>
+    <button class="mh-pass" data-act="pass">
+      <span class="mh-pass-l"><small>Pass di ${h.name}</small><b>Livello ${lv}<em>/100</em></b></span>
+      <span class="mh-pass-r">${xpBar(hero)}</span>
+    </button>
+    <div class="mh-grid three">
+      ${tile('trophies', T.cupSvg(T.has('platino') ? 'platino' : 'oro', false), 'Trofei', `${tro}/${troTot}`, 'gold')}
+      ${tile('store', HI.chest, 'Magazzino', `${found}/${Object.keys(ITEMS).length} Reperti`)}
+      ${tile('tutorial', HI.book, 'Tutorial', 'Impara giocando')}
+    </div>
     ${S.err ? `<div class="center" style="color:var(--rosso)">${esc(S.err)}</div>` : ''}
-    <div class="card passcard" data-act="pass"><div class="row" style="justify-content:space-between;gap:10px">${heroFace(S.passHero, 'pface')}<div style="flex:1"><div class="kicker">Pass di ${HEROES[S.passHero].name}</div><div class="sub">Un pass per ogni eroe · premi per sempre</div></div><div class="passlv">${P.heroLevel(S.passHero)}<span>/100</span></div></div>${xpBar(S.passHero)}</div>
-    <div class="row home2"><button class="btn tutbtn" data-act="tutorial"><b>Tutorial</b><small>Impara giocando</small></button><button class="btn trobtn" data-act="trophies">${T.cupSvg(T.has('platino') ? 'platino' : 'oro', false)}<span><b>Trofei</b><small>${T.count()} / ${T.TROPHIES.length}</small></span></button></div>
-    <button class="btn storebtn" data-act="store">${STORE_IC}<span><b>Magazzino</b><small>${P.owned().title.length + P.owned().dice.length + P.owned().frame.length + P.owned().board.length + P.owned().music.length + P.owned().skin.length - 5} premi sbloccati · ${Object.keys(ITEMS).filter(P.isFound).length}/${Object.keys(ITEMS).length} Reperti</small></span></button>
-    <div class="row"><button class="btn small" data-act="rules" style="flex:1">Come si gioca</button><button class="btn small" data-act="legend" style="flex:1">Legenda</button><button class="btn small" data-act="settings" style="flex:1">Audio</button></div>
+    <div class="mh-foot"><button data-act="rules">${HI.info}Come si gioca</button><button data-act="legend">${HI.grid}Legenda</button></div>
+    <div class="mh-ver">Versione 2.8 · 7 dic</div>
   </div>`;
 }
 function viewSoloPick() {
@@ -1387,6 +1420,7 @@ function render() {
   document.body.classList.toggle('ingame', html.startsWith('<div class="g">'));
   document.body.classList.toggle('onhome', S.screen === 'home');
   document.body.classList.toggle('tutorial', !!S.tut);
+  document.body.classList.add('v2home');
   const before = fxCapture();
   app.innerHTML = html;
   fitBoard();
@@ -1435,6 +1469,8 @@ function fitBoard() {
 window.addEventListener('resize', fitBoard);
 
 // ---------- tocchi ----------
+// la musica del menu parte al primo tocco sullo schermo
+['pointerdown', 'touchstart', 'keydown'].forEach((t) => document.addEventListener(t, () => unlockAudio(), { passive: true }));
 app.addEventListener('click', (ev) => {
   unlockAudio();
   const el = ev.target.closest('[data-act]'); if (!el) return;
