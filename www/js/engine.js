@@ -200,6 +200,9 @@ export function reachable(s, p, room, budget) {
 // ---------- nemici ----------
 const edef = (e) => (e.boss ? BOSSES[e.bossId] : ENEMIES[e.type]);
 // livello di difficoltà delle missioni infinite: 0 nella prima, +1 a ogni Boss sconfitto
+// potenziamenti delle statistiche: fino a 5 prima dell'evoluzione, nessun limite dopo
+export const STAT_CAP = 5;
+export const statCap = (p) => (p.evo ? Infinity : STAT_CAP);
 export const missionLevel = (s) => Math.max(0, (s.mission || 1) - 1);
 export function enemyStats(s, room, e) {
   const d = edef(e);
@@ -1025,7 +1028,7 @@ function answer(s, p, a) {
     if (a.heal) { p.pv = pvMax(p); log(s, `${p.name} si cura completamente.`, p.id); }
     else if (['vel', 'att', 'dif', 'gitt'].includes(a.stat)) {
       const f = heroForm(p);
-      if (f[a.stat] + p.up[a.stat] >= STAT_MAX[a.stat]) return 'Questa abilità è già al massimo.';
+      if (f[a.stat] + p.up[a.stat] >= statCap(p, a.stat)) return 'Questa abilità è già al massimo (5). Evolvi l\'eroe per superare il limite.';
       p.up[a.stat]++;
       log(s, `${p.name} potenzia ${{ vel: 'Velocità', att: 'Attacco', dif: 'Difesa', gitt: 'Gittata' }[a.stat]} (+1).`, p.id);
     } else return 'Scegli un potenziamento o la cura.';
