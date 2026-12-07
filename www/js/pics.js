@@ -48,10 +48,12 @@ const FACE = {
   evo_ursa: [0.42, 0.15, 0.24], evo_rakka: [0.37, 0.24, 0.28], evo_vex: [0.52, 0.21, 0.17], evo_kiro: [0.50, 0.24, 0.27],
   evo_strix: [0.47, 0.20, 0.30], evo_pell: [0.50, 0.35, 0.25], evo_gekk: [0.40, 0.25, 0.27], evo_brann: [0.43, 0.24, 0.27],
 };
-export function faceCss(hero, evo) {
+// zoom: quanto spazio attorno al volto (1.2 = solo il viso, 2.2 = testa e spalle per i ritratti nel cerchio)
+export function faceCss(hero, evo, zoom = 1.2) {
   const n = heroPic(hero, evo); if (!n) return null;
-  const [cx, cy, s0] = FACE[n.replace('.png', '')] || [0.5, 0.2, 0.3];
-  const s = s0 * 1.2; // un po' di margine attorno al volto
+  let [cx, cy, s0] = FACE[n.replace('.png', '')] || [0.5, 0.2, 0.3];
+  const s = Math.min(0.98, s0 * zoom);
+  if (zoom > 1.5) cy += s0 * 0.35; // un po' più in basso, per includere le spalle
   const k = 1 / s; const kh = (4 / 3) / s; // dimensioni dell'immagine rispetto al riquadro
   const px = ((0.5 - cx * k) / (1 - k)) * 100; const py = ((0.5 - cy * kh) / (1 - kh)) * 100;
   return `background-image:url(${url(n)});background-size:${(k * 100).toFixed(1)}% auto;background-position:${px.toFixed(1)}% ${py.toFixed(1)}%;background-repeat:no-repeat;background-color:#1B2438;`;

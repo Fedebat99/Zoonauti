@@ -3,7 +3,9 @@ import * as E from './engine.js';
 import { HEROES, ENEMIES, BOSSES, MODULES, ITEMS, STAT_MAX } from './data.js';
 import { hostParty, joinParty } from './net.js';
 import { ENEMY_ART, BOSS_ART, DRONE_ART, OBJ_ART, artSvg } from './art.js';
-import { viewTutorial } from './tutorial.js';
+import './stili.js';
+import * as TUT from './tutorial.js';
+import * as T from './trofei.js';
 import { unlockAudio, sfx, music, audioPrefs, setAudioPrefs, TRACKS } from './audio.js';
 import * as P from './pass.js';
 import * as PX from './pics.js';
@@ -105,6 +107,9 @@ const ENEMY_COLOR = { R: '#E5484D', N: '#1b1b1b', G: '#7d8696', O1: '#E5873A', O
 
 // ---------- invio azioni ----------
 function send(a) {
+  const me0 = myPlayer();
+  if (a.type === 'merge') trophy('merge');
+  if (a.type === 'answer' && a.pick != null && me0 && me0.pending && me0.pending.type === 'shopItem') trophy('buy');
   if (S.mode === 'client') { S.net.send({ t: 'act', a }); return; }
   const err = E.apply(S.state, S.myId, a);
   if (err) toast(err);
@@ -186,6 +191,7 @@ function pickHero(id) {
   S.pick = id; render();
 }
 function startSolo() {
+  S.tut = null;
   if (!S.pick) return toast('Scegli un eroe.');
   S.mode = 'sp'; S.myId = 'solo';
   S.state = E.newGame([{ id: 'solo', name: S.name.trim() || HEROES[S.pick].name, hero: S.pick }]);
@@ -193,17 +199,48 @@ function startSolo() {
 }
 function startParty() {
   if (S.lobby.players.some((p) => !p.hero)) return toast('Tutti devono scegliere un eroe.');
-  S.state = E.newGame(S.lobby.players.map((p) => ({ id: p.id, name: p.name, hero: p.hero })));
+  if (S.lobby.mode === 'versus' && S.lobby.players.length < 2) return toast('Per Tutti contro tutti servono almeno 2 giocatori.');
+  S.state = E.newGame(S.lobby.players.map((p) => ({ id: p.id, name: p.name, hero: p.hero })), { mode: S.lobby.mode || 'coop' });
   S.screen = 'game'; resetUi(); beginRun(); firstGuide(); afterChange();
+}
+// ---------- tutorial pratico ----------
+function startTutorial() {
+  S.mode = 'sp'; S.myId = 'solo';
+  S.state = E.newGame([{ id: 'solo', name: S.name.trim() || 'Recluta', hero: 'ursa' }]);
+  TUT.setupTutorial(E, S.state);
+  S.tut = { i: 0 };
+  S.screen = 'game'; resetUi(); beginRun(); S.lastEv = S.state.evSeq; S.snap = snapOf(S.state);
+  const st = TUT.STEPS[0]; if (st.enter) st.enter(S.state, myPlayer());
+  render();
+}
+function tutEnter() { const st = TUT.STEPS[S.tut.i]; if (st && st.enter && S.state) st.enter(S.state, myPlayer()); }
+function tutCheck() {
+  for (let k = 0; k < 6 && S.tut; k++) {
+    const st = TUT.STEPS[S.tut.i]; const me = myPlayer();
+    if (!st || !st.wait || !me || !st.wait(S.state, me, S)) return;
+    S.tut.i++; if (S.tut.i >= TUT.STEPS.length) return; tutEnter();
+  }
+}
+function tutNext() {
+  if (!S.tut) return;
+  if (TUT.STEPS[S.tut.i] && TUT.STEPS[S.tut.i].last) return tutQuit(true);
+  S.tut.i++; if (S.tut.i >= TUT.STEPS.length) return tutQuit(true);
+  tutEnter(); render();
+}
+function tutQuit(done) {
+  S.tut = null;
+  if (done) trophies(T.track('tutorial'));
+  S.state = null; backHome(); render();
 }
 function firstGuide() { if (!store.get('zoo_guide')) { store.set('zoo_guide', '1'); S.ui.modal = 'rules'; S.ui.rulePage = 0; } }
 function resetUi() { S.ui = { mode: 'move', sel: [], info: null, modal: null, asg: [0, 1, 2], asgKey: '', pickDie: null }; }
-function backHome() { if (S.net) { try { S.net.close(); } catch (e) { /* ignora */ } } S.net = null; S.mode = null; S.state = null; S.anim = null; S.snap = null; S.lobby = null; S.pick = null; S.screen = 'home'; resetUi(); render(); }
+function backHome() { S.tut = null; if (S.net) { try { S.net.close(); } catch (e) { /* ignora */ } } S.net = null; S.mode = null; S.state = null; S.anim = null; S.snap = null; S.lobby = null; S.pick = null; S.screen = 'home'; resetUi(); render(); }
 
 // ---------- salvataggio partita ----------
 const SAVE_KEY = 'zoo_save';
 function readSave() { try { const sv = JSON.parse(store.get(SAVE_KEY) || 'null'); return sv && sv.v === 1 && sv.state ? sv : null; } catch (e) { return null; } }
 function autosave() {
+  if (S.tut) return;
   if (S.screen !== 'game' || !S.state || !(S.mode === 'sp' || S.mode === 'host')) return;
   if (S.state.phase === 'won' || S.state.phase === 'lost') { store.del(SAVE_KEY); return; }
   store.set(SAVE_KEY, JSON.stringify({ v: 1, mode: S.mode, myId: S.myId, state: S.state, lobby: S.lobby, runXp: S.runXp, runStartLevel: S.runStartLevel, t: Date.now() }));
@@ -234,7 +271,7 @@ function resumeGame() {
 // ---------- esperienza del Pass ed effetti sonori, ricavati dai cambiamenti di stato ----------
 function myHero() { const me = myPlayer(); return me ? me.hero : S.passHero; }
 function setPassHero(h) { if (HEROES[h]) { S.passHero = h; store.set('zoo_passhero', h); } }
-function beginRun() { S.bossSeen = null; S.runXp = 0; S.runUnlocks = []; S.runHero = myHero(); setPassHero(S.runHero); S.runStartLevel = P.heroLevel(S.runHero); S.snap = snapOf(S.state); S.roll = null; }
+function beginRun() { S.bossSeen = null; S.runSoc = false; S.runRoomHurt = false; S.runXp = 0; S.runUnlocks = []; S.runHero = myHero(); setPassHero(S.runHero); S.runStartLevel = P.heroLevel(S.runHero); S.snap = snapOf(S.state); S.roll = null; }
 function snapOf(st) {
   const me = st && st.players.find((p) => p.id === S.myId); if (!me) return null;
   const room = E.roomOf(st, me);
@@ -242,6 +279,7 @@ function snapOf(st) {
   const t = room && room.hs && room.hs[me.id];
   return {
     phase: st.phase, ponte: st.ponte, key, pv: me.pv, px: me.px, items: me.items.length, scint: me.scint, evo: me.evo,
+    soc: st.soccorsi, lv2: { arma: me.items.some((x) => x.eq && x.lv > 1 && ITEMS[x.id].type === 'arma'), corazza: me.items.some((x) => x.eq && x.lv > 1 && ITEMS[x.id].type === 'corazza') },
     combat: !!(room && E.inCombat(st, room)), pos: room && room.heroPos[me.id] ? room.heroPos[me.id].join(',') : '',
     enemies: room ? Object.fromEntries(room.enemies.map((e) => [e.uid, { pv: e.pv, type: e.type, boss: !!e.boss }])) : {},
     turn: t ? `${t.rid}:${t.phase}` : '', dice: t && t.dice ? t.dice.join('') : '', itemIds: me.items.map((x) => x.id),
@@ -252,14 +290,17 @@ function observe() {
   if (S.screen !== 'game' || !S.state) return;
   const n = snapOf(S.state); const o = S.snap; S.snap = n;
   if (!n || !o) return;
-  let xp = 0; const fx = new Set();
+  let xp = 0; const fx = new Set(); let kills = 0;
+  if (!o.combat && n.combat) S.runRoomHurt = false;
+  if (n.pv < o.pv && (n.combat || o.combat)) S.runRoomHurt = true;
+  if (n.soc < o.soc) S.runSoc = true;
   if (n.key === o.key && n.key !== 'none') {
     for (const [uid, e] of Object.entries(o.enemies)) {
       const now = n.enemies[uid];
-      if (!now) { if (!e.boss) { xp += ENEMIES[e.type] && ENEMIES[e.type].tier === 'elite' ? P.XP_RULES.elite : P.XP_RULES.minor; fx.add('kill'); } }
+      if (!now) { if (!e.boss) { kills++; xp += ENEMIES[e.type] && ENEMIES[e.type].tier === 'elite' ? P.XP_RULES.elite : P.XP_RULES.minor; fx.add('kill'); } }
       else if (now.pv < e.pv) fx.add('hit');
     }
-    if (o.combat && !n.combat) { xp += P.XP_RULES.room; fx.add('reward'); }
+    if (o.combat && !n.combat) { xp += P.XP_RULES.room; fx.add('reward'); if (n.phase !== 'boss') trophy('room', { ponte: S.state.ponte, noDamage: !S.runRoomHurt }); }
     if (!o.combat && n.combat) fx.add('alarm');
     if (n.pos !== o.pos && n.pos && o.pos) fx.add('step');
   } else if (n.key !== 'none' && n.key !== o.key) fx.add('door');
@@ -279,12 +320,30 @@ function observe() {
   }
   if (n.evo && !o.evo) S.fxq.push({ t: 'flash', color: '#FFE08A' });
   P.markFound(n.itemIds);
-  if (n.phase !== o.phase && n.phase === 'won') { xp += P.XP_RULES.win + P.XP_RULES.boss; fx.clear(); fx.add('victory'); }
-  if (n.phase !== o.phase && n.phase === 'lost') { xp += P.XP_RULES.lose; fx.clear(); fx.add('defeat'); }
+  if (kills) trophy('kill', { n: kills });
+  if (n.ponte > o.ponte && n.phase !== 'boss') trophy('ponte');
+  if (n.ponte > o.ponte && o.phase !== 'boss' && n.phase === 'boss' && !S.state.arena) trophy('ponte');
+  if (n.evo && !o.evo) trophy('evolve', { hero: myHero() });
+  if (n.phase === 'boss' && o.phase !== 'boss' && !S.state.arena) trophy('bossArrive', { arma2: n.lv2.arma, corazza2: n.lv2.corazza });
+  if (n.itemIds.length !== o.itemIds.length) trophy('found');
+  if (n.phase !== o.phase && n.phase === 'won') {
+    const me = myPlayer(); const st = S.state;
+    if (st.arena) { if (st.winner === S.myId) trophy('win', { arena: true }); }
+    else if (me && !me.ko) trophy('win', { bossId: st.bossId, hero: me.hero, players: st.players.length, socUsed: !!S.runSoc, evo: me.evo, pv: me.pv });
+  }
+  const lostArena = S.state.arena && S.state.winner !== S.myId;
+  if (n.phase !== o.phase && n.phase === 'won' && !lostArena) { xp += P.XP_RULES.win + P.XP_RULES.boss; fx.clear(); fx.add('victory'); }
+  if (n.phase !== o.phase && (n.phase === 'lost' || (n.phase === 'won' && lostArena))) { xp += P.XP_RULES.lose; fx.clear(); fx.add('defeat'); }
   SFX_ORDER.filter((k) => fx.has(k)).slice(0, 2).forEach((k, i) => setTimeout(() => sfx(k), i * 120));
   if (xp > 0) gainXp(xp);
 }
+function trophies(list) {
+  if (!list || !list.length) return;
+  list.forEach((t, i) => setTimeout(() => { toast(`🏆 Trofeo ${T.TIERS[t.tier]}: ${t.name}!`); sfx('levelup'); }, 900 + i * 1800));
+}
+function trophy(ev, x) { if (!S.tut) trophies(T.track(ev, x)); }
 function gainXp(xp) {
+  if (S.tut) return;
   S.runXp += xp;
   const hero = S.runHero || myHero();
   const got = P.addXp(hero, xp);
@@ -364,7 +423,7 @@ function viewHome() {
     <button class="btn" data-act="go-join">Unisciti con un codice</button>
     ${S.err ? `<div class="center" style="color:var(--rosso)">${esc(S.err)}</div>` : ''}
     <div class="card passcard" data-act="pass"><div class="row" style="justify-content:space-between;gap:10px">${heroFace(S.passHero, 'pface')}<div style="flex:1"><div class="kicker">Pass di ${HEROES[S.passHero].name}</div><div class="sub">Un pass per ogni eroe · premi per sempre</div></div><div class="passlv">${P.heroLevel(S.passHero)}<span>/100</span></div></div>${xpBar(S.passHero)}</div>
-    <button class="btn tutbtn" data-act="tutorial"><b>Tutorial completo</b><small>Impara tutte le regole, capitolo per capitolo</small></button>
+    <div class="row home2"><button class="btn tutbtn" data-act="tutorial"><b>Tutorial</b><small>Impara giocando</small></button><button class="btn trobtn" data-act="trophies">${T.cupSvg(T.has('platino') ? 'platino' : 'oro', false)}<span><b>Trofei</b><small>${T.count()} / ${T.TROPHIES.length}</small></span></button></div>
     <button class="btn storebtn" data-act="store">${STORE_IC}<span><b>Magazzino</b><small>${P.owned().title.length + P.owned().dice.length + P.owned().frame.length + P.owned().board.length + P.owned().music.length + P.owned().skin.length - 5} premi sbloccati · ${Object.keys(ITEMS).filter(P.isFound).length}/${Object.keys(ITEMS).length} Reperti</small></span></button>
     <div class="row"><button class="btn small" data-act="rules" style="flex:1">Come si gioca</button><button class="btn small" data-act="legend" style="flex:1">Legenda</button><button class="btn small" data-act="settings" style="flex:1">Audio</button></div>
   </div>`;
@@ -372,10 +431,36 @@ function viewHome() {
 function viewSoloPick() {
   return `<div class="stack">
     <div class="row" style="justify-content:space-between"><button class="btn small" data-act="home">‹ Menu</button><div class="kicker">Scegli il tuo eroe</div><span></span></div>
-    <div class="heroes">${Object.keys(HEROES).map((id) => heroCard(id, S.pick === id)).join('')}</div>
-    ${S.pick ? heroDetail(S.pick) : '<div class="center muted">Tocca un eroe per vedere i suoi poteri.</div>'}
-    <button class="btn primary" data-act="start-solo" ${S.pick ? '' : 'disabled'}>Entra nell'Arca</button>
+    ${heroCarousel({})}
   </div>`;
+}
+// selezione dell'eroe: un ritratto alla volta nel cerchio, frecce per cambiare, poteri sotto e pulsante per giocare
+const HERO_IDS = Object.keys(HEROES);
+function heroCarousel(o) {
+  if (S.ui.carIdx == null) S.ui.carIdx = Math.max(0, HERO_IDS.indexOf(o.chosen || S.pick || 'ursa'));
+  const n = HERO_IDS.length; const i = ((S.ui.carIdx % n) + n) % n; const id = HERO_IDS[i]; const h = HEROES[id];
+  const face = PX.faceCss(id, false, 2.3); const sk = P.skinFor(id);
+  const taken = o.taken ? o.taken(id) : null;
+  let btn;
+  if (o.lobby) btn = taken ? `<button class="btn" disabled>Già scelto da ${esc(taken.name)}</button>` : o.chosen === id ? '<button class="btn" disabled>Il tuo eroe ✓</button>' : `<button class="btn primary" data-act="pick" data-id="${id}">Scegli ${h.name}</button>`;
+  else btn = `<button class="btn primary hcar-go" data-act="start-solo" data-id="${id}">Gioca con ${h.name}</button>`;
+  const side = (d) => { const sid = HERO_IDS[(i + d + n) % n]; const f = PX.faceCss(sid, false, 2.3); return `<div class="hcar-side ${d < 0 ? 'l' : 'r'}" data-act="car" data-d="${d}" style="${f || 'background:' + HEROES[sid].color}"></div>`; };
+  return `<div class="hcar" style="--hc:${h.color}">
+      ${side(-1)}${side(1)}
+      <button class="hcar-arrow l" data-act="car" data-d="-1" aria-label="Eroe precedente">‹</button>
+      <div class="hcar-ring ${taken ? 'taken' : ''}"><div class="hcar-face" style="${face || 'background:' + h.color}${sk ? ';filter:' + sk.filter : ''}">${face ? '' : `<span>${h.name[0]}</span>`}</div></div>
+      <button class="hcar-arrow r" data-act="car" data-d="1" aria-label="Eroe successivo">›</button>
+    </div>
+    <div class="hcar-name"><b>${h.name}</b><small>${h.animal} · ${h.role} · Pass ${P.heroLevel(id)}</small></div>
+    <div class="hcar-dots">${HERO_IDS.map((x, k) => `<span class="${k === i ? 'on' : ''}" data-act="car-go" data-i="${k}"></span>`).join('')}</div>
+    <div class="hcar-stats">${statRow(h.base)}</div>
+    <div class="card hcar-info">
+      <div><span class="hcar-tag">Abilità</span><b>${h.base.ability.name}</b><small>${h.base.ability.text}</small></div>
+      <div><span class="hcar-tag tal">Talento</span><b>${h.base.talent.name}</b><small>${h.base.talent.text}</small></div>
+      <div><span class="hcar-tag imp">Impresa</span><small>${h.base.spark} Ti dà 1 Scintilla.</small></div>
+      <div><span class="hcar-tag evo">Evoluzione</span><b>${h.evo.name}</b><small>${h.evo.ability.name}: ${h.evo.ability.text}</small></div>
+    </div>
+    ${btn}`;
 }
 function viewJoin() {
   return `<div class="stack" style="padding-top:8vh">
@@ -386,6 +471,14 @@ function viewJoin() {
     ${S.err ? `<div class="center" style="color:var(--rosso)">${esc(S.err)}</div>` : ''}
   </div>`;
 }
+const MODES = {
+  coop: { name: 'Cooperativa', text: 'Insieme sull\'Arca: 3 Ponti, vi ritrovate all\'Ascensore e chi è sopravvissuto affronta il Boss finale con gli altri.' },
+  versus: { name: 'Tutti contro tutti', text: 'Niente Boss: ognuno ha 3 stanze per potenziarsi, poi nell\'Arena si combatte a turni. Vince l\'ultimo in piedi.' },
+};
+function modePicker(L) {
+  const m = L.mode || 'coop'; const host = S.mode === 'host';
+  return `<div class="kicker">Modalità</div><div class="modes">${Object.entries(MODES).map(([k, d]) => `<button class="mode-card ${m === k ? 'on' : ''}" ${host ? `data-act="lobby-mode" data-m="${k}"` : 'data-act="noop"'}><b>${d.name}</b><small>${d.text}</small></button>`).join('')}</div>${host ? '' : '<div class="sub center">La modalità la sceglie chi ha creato la partita.</div>'}`;
+}
 function viewLobby() {
   const L = S.lobby || { players: [] };
   const me = L.players.find((p) => p.id === PID);
@@ -394,9 +487,9 @@ function viewLobby() {
     <div class="row" style="justify-content:space-between"><button class="btn small" data-act="home">‹ Esci</button><div class="kicker">Party</div><span></span></div>
     <div class="card center"><div class="sub">Codice da condividere</div><div class="partycode">${esc(S.code)}</div></div>
     <div class="plist">${L.players.map((p) => `<div class="pitem"><span>${esc(p.name)}${p.id === PID ? ' (tu)' : ''}<br><span class="sub">${esc((p.cos && p.cos.title) || 'Zoonauta')} · Pass ${(p.cos && p.cos.level) || 1}</span></span><span class="muted">${p.hero ? HEROES[p.hero].name : 'sceglie…'}</span></div>`).join('')}</div>
+    ${modePicker(L)}
     <div class="kicker">Scegli il tuo eroe</div>
-    <div class="heroes">${Object.keys(HEROES).map((id) => { const t = takenBy(id); return heroCard(id, me && me.hero === id, !!t, t && t.name); }).join('')}</div>
-    ${me && me.hero ? heroDetail(me.hero) : ''}
+    ${heroCarousel({ taken: (id) => takenBy(id), chosen: me && me.hero, lobby: true })}
     ${S.mode === 'host' ? `<button class="btn primary" data-act="start-party">Inizia la partita (${L.players.length}/4)</button>` : '<div class="center muted">In attesa che l\'host avvii la partita…</div>'}
   </div>`;
 }
@@ -412,7 +505,7 @@ function dieSvg(n, fill, pip) {
 function myPlayer() { return S.state && S.state.players.find((p) => p.id === S.myId); }
 function chips(p) {
   const st = S.state;
-  return `<span class="chip pv">♥ ${p.pv}/${E.pvMax(p)}</span><span class="chip px">PX ${p.px}</span><span class="chip ox">O₂ ${p.oss}</span>${p.evo ? '<span class="chip sc">EVOLUTO</span>' : `<span class="chip sc">✦ ${p.scint}/4</span>`}<span class="chip">Soccorsi ${st.soccorsi}</span>`;
+  return `<span class="chip pv">♥ ${p.pv}/${E.pvMax(p)}</span><span class="chip px">PX ${p.px}</span><span class="chip ox">O₂ ${p.oss}/6</span>${p.evo ? '<span class="chip sc">EVOLUTO</span>' : `<span class="chip sc">✦ ${p.scint}/4</span>`}<span class="chip">Soccorsi ${st.soccorsi}</span>`;
 }
 // ---------- icone dell'interfaccia di gioco ----------
 const UI = {
@@ -450,13 +543,14 @@ function viewGame() {
   if (st.bossRoom || me.stage === 'room') body = viewRoom(me);
   else if (me.stage === 'choose') body = `<div class="g-main">${viewChoose(me)}</div>`;
   else body = `<div class="g-main">${viewWait(me)}</div>`;
-  if (st.phase === 'boss' && S.bossSeen !== st.bossId) { S.bossSeen = st.bossId; S.ui.modal = 'bossintro'; S.bossShown = Date.now(); setTimeout(() => sfx('bossin'), 150); }
+  if (me.stage === 'choose' || me.stage === 'wait' || (me.ko && !st.bossRoom)) body = body.replace('<div class="g-main">', '<div class="g-main elev">');
+  if (st.phase === 'boss' && S.bossSeen !== (st.arena ? 'arena' : st.bossId)) { S.bossSeen = st.arena ? 'arena' : st.bossId; S.ui.modal = 'bossintro'; S.bossShown = Date.now(); setTimeout(() => sfx('bossin'), 150); }
   const keepModal = ['menu', 'settings', 'rules', 'legend', 'sheet', 'foe', 'sparks', 'log', 'evolved', 'bossintro'].includes(S.ui.modal);
   return `<div class="g">${gameHud(me)}${body}</div>${S.anim && !keepModal ? '' : viewModal(me)}`;
 }
 function gameHud(me) {
   const st = S.state; const h = HEROES[me.hero]; const cos = cosOf(me.id);
-  const where = st.bossRoom ? 'Ponte di comando · scontro finale' : `Ponte ${['', 'I', 'II', 'III'][Math.min(3, st.ponte)]} · Stanza ${Math.min(me.done + 1, 3)} di 3`;
+  const where = st.arena ? 'Arena · tutti contro tutti' : st.bossRoom ? 'Ponte di comando · scontro finale' : st.mode === 'versus' ? `Sfida · Stanza ${Math.min(me.done + 1, 3)} di 3` : `Ponte ${['', 'I', 'II', 'III'][Math.min(3, st.ponte)]} · Stanza ${Math.min(me.done + 1, 3)} di 3`;
   const ava = hasArt(me.hero) ? `<span class="g-ava" style="${faceStyle(me.hero, me.evo)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : `<span class="g-ava" style="background:${h.color}">${h.name[0]}</span>`;
   const keys = me.items.filter((x) => x.id === 'chiave').length;
   const n = me.items.length;
@@ -473,7 +567,7 @@ function gameHud(me) {
     </header>
     <div class="g-res">
       <button class="g-stat hp" data-act="info" data-k="pv">${ic('heart')}<b>${shownPv(me)}</b><small>/${E.pvMax(me)} PV</small></button>
-      <button class="g-stat" data-act="info" data-k="oss">${ic('o2')}<b>${me.oss}</b><small>O₂</small></button>
+      <button class="g-stat" data-act="info" data-k="oss">${ic('o2')}<b>${me.oss}</b><small>/6 O₂</small></button>
       <button class="g-stat" data-act="info" data-k="px">${ic('gem')}<b>${me.px}</b><small>PX</small></button>
       <button class="g-stat" data-act="info" data-k="sos">${ic('sos')}<b>${st.soccorsi}</b><small>Socc.</small></button>
     </div>
@@ -485,7 +579,7 @@ function partyStrip() {
   const others = st.players.filter((p) => p.id !== S.myId).map((p) => {
     const cos = cosOf(p.id);
     const ava = hasArt(p.hero) ? `<span class="g-ava sm" style="${faceStyle(p.hero, p.evo)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : `<span class="g-ava sm" style="background:${HEROES[p.hero].color}">${HEROES[p.hero].name[0]}</span>`;
-    const where = st.phase === 'boss' ? 'boss' : p.stage === 'room' ? (p.room && p.room.inCombat ? 'combatte' : 'esplora') : p.stage === 'choose' ? 'sceglie' : 'ascensore';
+    const where = p.ko ? 'KO' : st.arena ? 'arena' : st.phase === 'boss' ? 'boss' : p.stage === 'room' ? (p.room && p.room.inCombat ? 'combatte' : 'esplora') : p.stage === 'choose' ? 'sceglie' : 'ascensore';
     return `<span class="g-mate">${ava}<b>${esc(p.name)}</b><small>♥${p.pv} · ${where}</small></span>`;
   }).join('');
   return `<div class="g-party">${S.mode === 'host' ? `<span class="g-mate code">Codice <b>${esc(S.code)}</b></span>` : ''}${others}</div>`;
@@ -510,8 +604,14 @@ function viewRoom(me) {
     ${combat ? foeStrip(me, room) : ''}
     <section class="g-dock">${dockPanel(me, room, combat)}</section>`;
 }
+function rivalStrip(me, room) {
+  const st = S.state;
+  const list = st.players.filter((q) => q.id !== me.id && !q.ko);
+  return `<div class="g-foes rivals">${list.map((q) => `<div class="g-foe rival" data-act="noop"><span class="g-ava sm" style="${hasArt(q.hero) ? faceStyle(q.hero, q.evo) : 'background:' + HEROES[q.hero].color}"></span><b>${esc(q.name)}</b><small>♥ ${q.pv}/${E.pvMax(q)} · Dif ${E.heroDefense(st, q)}</small></div>`).join('')}</div>`;
+}
 function foeStrip(me, room) {
-  const st = S.state; const t = room.hs && room.hs[me.id];
+  const st = S.state;
+  if (st.arena) return rivalStrip(me, room); const t = room.hs && room.hs[me.id];
   const can = !S.anim && t && t.phase === 'act' && E.isMyTurn(st, me) && !me.pending ? E.attackTargets(st, me) : [];
   const list = room.enemies.filter((e) => !enemyHidden(e));
   if (!list.length) return '';
@@ -529,7 +629,8 @@ function dockPanel(me, room, combat) {
   const st = S.state; const t = room.hs && room.hs[me.id];
   if (S.anim) return `<div class="g-banner foe">${ic('att')}<span>${esc(S.anim.text)}</span></div>`;
   if (!combat) return freePanel(me, room);
-  if (st.phase === 'boss' && !E.isMyTurn(st, me)) { const cur = st.players.find((x) => x.id === room.order[room.turn]); return `<div class="g-banner"><span>Turno di <b>${esc(cur.name)}</b>.<br><small>Quando tutti hanno giocato, tocca ai nemici.</small></span></div>`; }
+  if (me.ko) return `<div class="g-banner"><span><b>Sei KO.</b><br><small>${st.arena ? 'Guarda chi vincerà l\'Arena.' : 'Segui i compagni fino alla fine.'}</small></span></div>`;
+  if (st.phase === 'boss' && !E.isMyTurn(st, me)) { const cur = st.players.find((x) => x.id === room.order[room.turn]); return `<div class="g-banner"><span>Turno di <b>${esc(cur ? cur.name : '')}</b>.<br><small>${st.arena ? 'Nell\'Arena si gioca a turno: preparati!' : 'Quando tutti hanno giocato, tocca ai nemici.'}</small></span></div>`; }
   if (t && t.phase === 'energy') return energyPanel(me, room, t);
   if (t) return actPanel(me, room, t);
   return '';
@@ -578,7 +679,7 @@ function actPanel(me, room, t) {
     : `<button class="btn ability ${mode.startsWith('ab') ? 'active' : ''}" data-act="m-ability" ${t.ability ? 'disabled' : ''}>${esc(ab.name)}<small>${t.ability ? 'già usata' : 'abilità · 1 O₂'}</small></button>`;
   return `<div class="g-points"><span>${ic('vel')}<b>${t.vel}</b><small>Velocità</small></span><span>${ic('att')}<b>${t.att}</b><small>Attacco</small></span><span>${ic('dif')}<b>${t.dif}</b><small>Difesa</small></span></div>
     <div class="g-hint">${hintText(me, room, t)}</div>
-    <div class="g-actions">${left}<button class="btn warn" data-act="end">Fine turno<small>tocca ai nemici</small></button></div>`;
+    <div class="g-actions">${left}<button class="btn warn" data-act="end">Fine turno<small>${S.state.arena ? 'tocca al prossimo' : 'tocca ai nemici'}</small></button></div>`;
 }
 function defaultAssign(dice) {
   // il dado più alto in Attacco, il medio in Difesa, il più basso in Velocità
@@ -588,6 +689,8 @@ function defaultAssign(dice) {
 function hintText(me, room, t) {
   const m = S.ui.mode; const id = E.heroForm(me).ability.id;
   if (m === 'ab-target' || m === 'granata') return 'Tocca il nemico bersaglio (rosso).';
+  if (m === 'ab-hero') return 'Tocca il rivale da colpire (rosso).';
+  if (S.state.arena) return E.rivalTargets(S.state, me).length ? 'Rosso = colpisci un rivale · Azzurro = muoviti · tocca un rivale per i dettagli' : 'Avvicinati ai rivali (azzurro), poi Fine turno';
   if (m === 'ab-cell') return id === 'carica' ? 'Tocca la casella d\'arrivo della Carica, in linea retta.' : 'Tocca la casella del drone.';
   if (m === 'ab-two') return S.ui.sel.length ? 'Tocca la seconda figura.' : 'Tocca la prima figura da scambiare.';
   const can = E.attackTargets(S.state, me).map((u) => room.enemies.find((e) => e.uid === u)).filter((e) => t.att >= E.attackCost(S.state, me, room, e));
@@ -596,11 +699,13 @@ function hintText(me, room, t) {
   return 'Hai finito i punti: tocca Fine turno.';
 }
 function viewEnd() {
-  const won = S.state.phase === 'won';
+  const st = S.state;
+  const won = st.arena ? st.winner === S.myId : st.phase === 'won';
+  const champ = st.arena && st.players.find((x) => x.id === st.winner);
   return `<div class="end stack">
-    <div class="kicker">${won ? 'Missione compiuta' : 'Missione fallita'}</div>
+    <div class="kicker">${st.arena ? 'Arena · tutti contro tutti' : won ? 'Missione compiuta' : 'Missione fallita'}</div>
     <h1 style="color:${won ? 'var(--cyan)' : 'var(--rosso)'}">${won ? 'Vittoria!' : 'Sconfitta'}</h1>
-    <div class="muted">${won ? 'Il Boss è caduto e l\'Arca è vostra.' : 'L\'Arca ha avuto la meglio. Riprova con un nuovo percorso.'}</div>
+    <div class="muted">${st.arena ? (won ? 'Sei l\'ultimo in piedi: l\'Arena è tua!' : champ ? `Ha vinto ${esc(champ.name)}. Ritenta!` : 'Nessun vincitore.') : won ? 'Il Boss è caduto e l\'Arca è vostra.' : 'L\'Arca ha avuto la meglio. Riprova con un nuovo percorso.'}</div>
     <div class="card passend"><div class="kicker">Pass di ${HEROES[S.runHero || myHero()].name}</div><div class="bigxp">+${S.runXp} PE</div>
       <div class="sub" style="margin-bottom:6px">Livello ${S.runStartLevel} → <b>${P.heroLevel(S.runHero || myHero())}</b></div>${xpBar(S.runHero || myHero())}
       ${S.runUnlocks.length ? `<div class="kicker" style="margin-top:10px">Premi sbloccati</div>${S.runUnlocks.map((u) => `<div class="prow got">${rewardIcon(u.reward)}<div><b>${esc(u.reward.name)}</b><div class="sub">Livello ${u.level} · ${P.CAT_LABEL[u.reward.cat]}</div></div></div>`).join('')}` : ''}
@@ -630,20 +735,33 @@ function modMini(m) {
   const foes = ['R', 'N', 'G'].filter((k) => m.grid[k]).length;
   return { cells: cells.join(''), foes };
 }
+// l'Ascensore tra una stanza e l'altra: qui gestisci lo Zaino e scegli dove andare
+function elevatorHead(me, sub) {
+  const st = S.state; const pn = ['', 'I', 'II', 'III'][Math.min(3, st.ponte)];
+  return `<div class="elev-head"><div class="kicker">Ascensore · Ponte ${pn}</div><b>${sub}</b></div>`;
+}
+function elevatorBag(me) {
+  const open = S.ui.elevBag === true;
+  return `<div class="elev-bag card"><button class="elev-bag-h" data-act="elev-bag">${ic('bag')}<b>Zaino</b><small>${me.items.length} ${me.items.length === 1 ? 'oggetto' : 'oggetti'} · tocca per ${open ? 'chiudere' : 'equipaggiare, fondere, usare'}</small><span>${open ? '▴' : '▾'}</span></button>${open ? `<div class="elev-bag-b">${viewBag(me, true)}</div>` : ''}</div>`;
+}
 function viewChoose(me) {
   const list = me.choices.map((id) => E.modOf(S.state, id)).filter(Boolean);
-  return `<div class="kicker center" style="margin:6px 0 10px">Scegli la prossima stanza</div>
+  const stanza = Math.min(me.done + 1, 3);
+  return `${elevatorHead(me, me.done ? `Prepara lo Zaino, poi scegli la stanza ${stanza} di 3` : `Prepara lo Zaino, poi scegli la prima stanza`)}
+    ${elevatorBag(me)}
+    <div class="kicker center" style="margin:10px 0 8px">Scegli la prossima stanza</div>
     <div class="choices ${list.length > 2 ? 'three' : ''}">${list.map((m) => { const mm = modMini(m); return `<div class="modcard" data-act="choose" data-id="${m.id}"><div class="mname">${m.name}</div><div class="sub">${mm.foes ? mm.foes + (mm.foes > 1 ? ' nemici' : ' nemico') : 'nessun nemico'}</div><div class="mini">${mm.cells}</div></div>`; }).join('')}</div>
     <div class="hint">Entrare costa 1 Ossigeno.</div>`;
 }
-function viewWait() {
-  const others = S.state.players.filter((p) => p.stage !== 'wait').map((p) => esc(p.name));
-  return `<div class="card center stack" style="margin:16px 0">
-    <div class="kicker">Ascensore</div>
-    <div>Hai completato il Ponte. ${others.length ? 'In attesa di: ' + others.join(', ') + '.' : ''}</div>
-    <div class="sub">All'Ascensore potete scambiarvi i Reperti dallo Zaino.</div>
-    <button class="btn" data-act="bag">Zaino</button>
-  </div>`;
+function viewWait(me) {
+  const others = S.state.players.filter((p) => p.stage !== 'wait' && !p.ko).map((p) => esc(p.name));
+  if (me && me.ko) {
+    return `${elevatorHead(me, 'Sei KO')}<div class="card center stack elev-wait"><div>Sei stato sconfitto e sei fuori dalla missione.</div><div class="sub">${S.state.mode === 'versus' ? 'Guarda come va a finire la sfida.' : 'I compagni sopravvissuti continuano: puoi seguirli fino alla fine.'}</div></div>`;
+  }
+  return `${elevatorHead(me, 'Ponte completato!')}
+    <div class="card center stack elev-wait"><div>${others.length ? 'In attesa di: ' + others.join(', ') + '.' : 'Si parte!'}</div>
+    <div class="sub">${S.state.mode === 'versus' ? 'Quando ci siete tutti si va nell\'Arena: tutti contro tutti!' : 'Nell\'Ascensore potete scambiarvi i Reperti dallo Zaino.'}</div></div>
+    ${elevatorBag(me)}`;
 }
 
 // posizioni durante l'animazione del turno nemico
@@ -677,9 +795,14 @@ function highlights(me, room) {
   const myPos = room.heroPos[me.id]; if (!myPos) return hl;
   const t = combat ? room.hs[me.id] : null;
   if (combat && (!t || t.phase !== 'act')) return hl;
+  if (st.arena && mode === 'ab-hero') {
+    for (const pid of E.rivalTargets(st, me)) hl[E.K(room.heroPos[pid])] = 'hlr';
+    return hl;
+  }
   if (mode === 'move') {
     const r = E.reachable(st, me, room, combat ? t.vel : null);
     for (const k of Object.keys(r)) hl[k] = 'hl';
+    if (st.arena) for (const pid of E.rivalTargets(st, me)) { const q = st.players.find((x) => x.id === pid); if (t.att >= E.heroAttackCost(st, me, q)) hl[E.K(room.heroPos[pid])] = 'hlr'; }
     if (combat) for (const uid of E.attackTargets(st, me)) { const e = room.enemies.find((x) => x.uid === uid); if (t.att >= E.attackCost(st, me, room, e)) hl[E.K(e.pos)] = 'hlr'; }
   } else if (mode === 'ab-target' || mode === 'granata') {
     const gitt = E.heroStats(st, me, room).gitt;
@@ -789,7 +912,6 @@ function viewModal(me) {
   if (m === 'menu') return modal(`<div class="kicker">Pausa</div><div class="stack" style="margin-top:10px">
     <button class="btn primary" data-act="close">Riprendi</button>
     <button class="btn" data-act="settings">Audio</button>
-    <button class="btn" data-act="tutorial">Tutorial completo</button>
     <button class="btn" data-act="rules">Guida rapida</button>
     <button class="btn" data-act="legend">Legenda icone</button>
     <button class="btn" data-act="log">Diario della missione</button>
@@ -809,10 +931,13 @@ function viewSettings() {
 const modal = (inner, closable = true) => `<div class="modal-bg" data-act="${closable ? 'close-bg' : 'noop'}"><div class="modal">${inner}</div></div>`;
 // scena del boss: a tutto schermo, si chiude solo con il pulsante (non con un tocco fuori)
 function viewBossIntro() {
+  if (S.state.arena) {
+    return `<div class="modal-bg bossintro-bg" data-act="noop"><div class="bossintro arena" style="background-image:url(${PX.url('sfondo_partita.jpg')})"><div class="bi-txt"><div class="kicker">Ponte di comando · sfida finale</div><h1>L'Arena</h1><p>Tutti contro tutti, a turno. Tutti ripartono con i PV pieni. Ogni colpo a un rivale costa metà della sua Difesa. Vince l'ultimo in piedi!</p><button class="btn primary bi-go" data-act="boss-go" style="width:100%">Combatti!</button></div></div></div>`;
+  }
   const id = S.state.bossId; const b = BOSSES[id];
   return `<div class="modal-bg bossintro-bg" data-act="noop"><div class="bossintro" style="background-image:url(${PX.url(`boss_${id}_scena.jpg`)})"><div class="bi-txt"><div class="kicker">Ponte di comando · sfida finale</div><h1>${esc(b.name)}</h1><button class="btn primary bi-go" data-act="boss-go" style="width:100%">Combatti!</button></div></div></div>`;
 }
-function viewBag(me) {
+function viewBag(me, inline) {
   const st = S.state; const room = E.roomOf(st, me);
   const onShop = room && room.objects[E.K(room.heroPos[me.id] || [9, 9])] === 'M' && !room.inCombat && st.phase !== 'boss';
   const canGive = st.players.length > 1 && (me.hero === 'brann' || me.stage === 'wait');
@@ -820,7 +945,7 @@ function viewBag(me) {
   const card = (it, i) => {
     const d = ITEMS[it.id]; const equip = ['arma', 'corazza', 'artefatto'].includes(d.type); const key = d.type === 'chiave';
     let b = '';
-    if (d.type === 'consumabile' && me.stage !== 'wait') b += `<button class="btn small primary" data-act="use" data-i="${i}">Usa</button>`;
+    if (d.type === 'consumabile' && (me.stage === 'room' || me.stage === 'boss' || ['stim', 'nano', 'bombola'].includes(it.id))) b += `<button class="btn small primary" data-act="use" data-i="${i}">Usa</button>`;
     if (equip && !it.eq) b += `<button class="btn small" data-act="equip" data-i="${i}">Equipaggia</button>`;
     if (E.mergeTwin(me, i) > i) b += `<button class="btn small fuse" data-act="merge" data-i="${i}">Fondi i doppioni</button>`;
     if (onShop && !key) b += `<button class="btn small warn" data-act="sell" data-i="${i}">Vendi 1 PX</button>`;
@@ -834,14 +959,14 @@ function viewBag(me) {
   };
   const loose = me.items.map((it, i) => [it, i]).filter(([it]) => !it.eq && ITEMS[it.id].type !== 'chiave');
   const keys = me.items.map((it, i) => [it, i]).filter(([it]) => it.id === 'chiave');
-  return `<div class="kicker">Zaino di ${esc(E.heroName(me))}</div>
+  return `${inline ? '' : `<div class="kicker">Zaino di ${esc(E.heroName(me))}</div>`}
     <div class="bag-sec">Equipaggiati</div>${slot('arma', 'Arma')}${slot('corazza', 'Corazza')}${slot('artefatto', 'Artefatto')}
     <div class="bag-sec">Nello zaino <small>${loose.length}/${E.BAG_SLOTS} posti · nulla si equipaggia da solo</small></div>
     ${loose.length ? loose.map(([it, i]) => card(it, i)).join('') : '<p class="sub">Nessun oggetto: raccogli scrigni e Reperti nelle stanze.</p>'}
     ${keys.length ? `<div class="bag-sec">Chiavi <small>non occupano posto</small></div>${card(keys[0][0], keys[0][1]).replace('</b>', ` ×${keys.length}</b>`)}` : ''}
     <p class="sub">Hai due armi o due corazze uguali? Premi «Fondi i doppioni»: diventano una sola, di livello II, più forte (per esempio Lama al plasma II: Attacco +2).</p>
     <p class="sub">Equipaggia tu armi, corazze e artefatti: senza equipaggiarli non hanno effetto. Usare ed equipaggiare non costa punti. Solo i consumabili usati spariscono.</p>
-    <button class="btn" data-act="close" style="width:100%;margin-top:8px">Chiudi</button>`;
+    ${inline ? '' : '<button class="btn" data-act="close" style="width:100%;margin-top:8px">Chiudi</button>'}`;
 }
 function viewSparks(me) {
   const h = HEROES[me.hero]; const ev = h.evo; const ready = !me.evo && me.scint >= 4;
@@ -1238,6 +1363,7 @@ function render() {
   let html = '';
   if (S.screen === 'game') maybeAnimate();
   observe();
+  if (S.tut && S.screen === 'game') tutCheck();
   switch (S.screen) {
     case 'home': html = viewHome(); break;
     case 'solo': html = viewSoloPick(); break;
@@ -1247,22 +1373,25 @@ function render() {
     case 'game': html = viewGame(); break;
     case 'pass': html = viewPass(); break;
     case 'store': html = viewStore(); break;
-    case 'tutorial': html = viewTutorial(S.ui.tutPage); break;
+    case 'trophies': html = T.viewTrophies(esc); break;
     default: html = viewHome();
   }
   if (S.screen !== 'game' && S.ui.modal === 'rules') html += modal(viewRules());
   if (S.screen !== 'game' && S.ui.modal === 'legend') html += modal(viewLegend());
   if (S.screen !== 'game' && S.ui.modal === 'settings') html += modal(viewSettings());
+  if (S.tut && S.screen === 'game' && S.state) html += TUT.coachHtml(S.tut.i, S.state, myPlayer(), E);
   if (S.ui.modal === 'drop') html += modal(`<div class="kicker">Abbandonare la partita?</div><p>La partita salvata verrà cancellata. L'esperienza del Pass già guadagnata resta tua.</p><div class="row"><button class="btn warn" data-act="drop-yes" style="flex:1">Abbandona</button><button class="btn" data-act="close" style="flex:1">Annulla</button></div>`);
   autosave();
   music(musicFor());
   setBackdrop();
   document.body.classList.toggle('ingame', html.startsWith('<div class="g">'));
   document.body.classList.toggle('onhome', S.screen === 'home');
+  document.body.classList.toggle('tutorial', !!S.tut);
   const before = fxCapture();
   app.innerHTML = html;
   fitBoard();
   fxPlay(before);
+  if (S.tut && S.screen === 'game') { const st = TUT.STEPS[S.tut.i]; if (st && st.sel) document.querySelectorAll(st.sel).forEach((el) => el.classList.add('tut-hl')); }
   for (const [id, k] of [['vol-music', 'music'], ['vol-sfx', 'sfx']]) {
     const r = document.getElementById(id); if (r) r.addEventListener('input', () => setAudioPrefs({ [k]: Number(r.value) / 100 }));
   }
@@ -1277,11 +1406,12 @@ function backdropFor() {
   if (S.screen === 'pass' || S.screen === 'store') return 'sfondo_pass.jpg';
   if (S.screen !== 'game' || !S.state) return 'sfondo_menu.jpg';
   const st = S.state;
-  if (st.phase === 'won') return 'sfondo_vittoria.jpg';
+  if (st.phase === 'won') return st.arena && st.winner !== S.myId ? 'sfondo_sconfitta.jpg' : 'sfondo_vittoria.jpg';
   if (st.phase === 'lost') return 'sfondo_sconfitta.jpg';
+  if (st.arena) return 'sfondo_partita.jpg';
   if (st.phase === 'boss' || st.bossRoom) return `boss_${st.bossId}_scena.jpg`;
   const me = myPlayer();
-  if (me && me.stage === 'wait') return 'sfondo_ascensore.jpg';
+  if (me && (me.stage === 'wait' || me.stage === 'choose' || me.ko)) return 'sfondo_ascensore.jpg';
   return 'sfondo_partita.jpg';
 }
 function setBackdrop() {
@@ -1311,9 +1441,17 @@ app.addEventListener('click', (ev) => {
   const act = el.dataset.act;
   if (act !== 'cell' && act !== 'close-bg' && act !== 'noop') sfx('click');
   if ((act === 'close-bg' || act === 'noop') && ev.target !== el) return;
-  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules', 'legend', 'rule-next', 'rule-prev', 'menu', 'settings', 'to-menu', 'foe', 'sparks', 'log', 'info', 'bag', 'boss-go', 'tutorial', 'tut-go', 'tut-index', 'tut-back'].includes(act)) return;
+  if (S.anim && !['home', 'sheet', 'close', 'close-bg', 'rules', 'legend', 'rule-next', 'rule-prev', 'menu', 'settings', 'to-menu', 'foe', 'sparks', 'log', 'info', 'bag', 'boss-go', 'tut-next', 'tut-skip', 'tut-quit', 'elev-bag'].includes(act)) return;
   handle(act, el.dataset);
 });
+(() => {
+  let x0 = null;
+  document.addEventListener('touchstart', (ev) => { x0 = ev.target.closest && ev.target.closest('.hcar') ? ev.touches[0].clientX : null; }, { passive: true });
+  document.addEventListener('touchend', (ev) => {
+    if (x0 == null) return; const dx = ev.changedTouches[0].clientX - x0; x0 = null;
+    if (Math.abs(dx) > 40) { S.ui.carIdx = (S.ui.carIdx || 0) + (dx < 0 ? 1 : -1); render(); }
+  }, { passive: true });
+})();
 function setMode(m) { S.ui.mode = m; S.ui.sel = []; render(); }
 function handle(act, ds) {
   const me = myPlayer();
@@ -1350,7 +1488,9 @@ function handle(act, ds) {
     case 'go-join': S.screen = 'join'; S.err = ''; return render();
     case 'join': return joinWithCode(S.code);
     case 'pick': return pickHero(ds.id);
-    case 'start-solo': S.lastEv = 0; return startSolo();
+    case 'start-solo': S.lastEv = 0; if (ds.id) S.pick = ds.id; return startSolo();
+    case 'car': S.ui.carIdx = (S.ui.carIdx || 0) + Number(ds.d); sfx('step'); return render();
+    case 'car-go': S.ui.carIdx = Number(ds.i); return render();
     case 'start-party': S.lastEv = 0; return startParty();
     case 'close': case 'close-bg': S.ui.modal = null; return render();
     case 'boss-go': if (Date.now() - (S.bossShown || 0) < 900) return; S.ui.modal = null; return render();
@@ -1386,10 +1526,13 @@ function handle(act, ds) {
     case 'drop-item': return send({ type: 'answer', idx: Number(ds.i) });
     case 'buy': if (ds.w === 'item') S.ui.modal = null; return send({ type: 'shop', what: ds.w });
     case 'sell': return send({ type: 'shop', what: 'sell', idx: Number(ds.i) });
-    case 'tutorial': S.tutFrom = S.screen; S.tutModal = S.ui.modal; S.ui.modal = null; S.ui.tutPage = null; S.screen = 'tutorial'; window.scrollTo(0, 0); return render();
-    case 'tut-go': S.ui.tutPage = Number(ds.n); window.scrollTo(0, 0); return render();
-    case 'tut-index': S.ui.tutPage = null; window.scrollTo(0, 0); return render();
-    case 'tut-back': S.screen = S.tutFrom === 'game' && S.state ? 'game' : 'home'; S.ui.modal = S.screen === 'game' ? 'menu' : null; return render();
+    case 'trophies': S.ui.modal = null; S.screen = 'trophies'; window.scrollTo(0, 0); return render();
+    case 'tutorial': return startTutorial();
+    case 'tut-next': return tutNext();
+    case 'tut-skip': return tutNext(true);
+    case 'tut-quit': return tutQuit();
+    case 'lobby-mode': if (S.mode === 'host' && S.lobby) { S.lobby.mode = ds.m; S.net.broadcast({ t: 'lobby', lobby: S.lobby }); } return render();
+    case 'elev-bag': S.ui.elevBag = !S.ui.elevBag; return render();
     case 'equip': return send({ type: 'equip', idx: Number(ds.i) });
     case 'merge': return send({ type: 'merge', idx: Number(ds.i) });
     case 'discard': return send({ type: 'discard', idx: Number(ds.i) });
@@ -1406,6 +1549,7 @@ function handle(act, ds) {
 }
 function startAbility(me) {
   const id = E.heroForm(me).ability.id;
+  if (S.state.arena) return E.arenaAbilityKind(id) === 'hit' ? setMode('ab-hero') : send({ type: 'ability' });
   if (['mira', 'perforante', 'tempesta'].includes(id)) return setMode('ab-target');
   if (['carica', 'drone'].includes(id)) return setMode('ab-cell');
   if (['inganno', 'illusione'].includes(id)) return setMode('ab-two');
@@ -1415,6 +1559,14 @@ function startAbility(me) {
 function onCell(me, c) {
   const st = S.state; const room = E.roomOf(st, me); if (!room) return;
   const k = E.K(c); const mode = S.ui.mode;
+  if (st.arena) {
+    const rid = Object.keys(room.heroPos).find((pid) => room.heroPos[pid][0] === c[0] && room.heroPos[pid][1] === c[1] && pid !== me.id);
+    const hl0 = highlights(me, room);
+    if (rid && mode === 'ab-hero') { if (hl0[k]) { S.ui.mode = 'move'; return send({ type: 'ability', targetHero: rid }); } return; }
+    if (rid && hl0[k] === 'hlr') return send({ type: 'attackHero', target: rid });
+    if (rid) { const q = st.players.find((x) => x.id === rid); return toast(`${q.name}: ${q.pv} PV · Difesa ${E.heroDefense(st, q)} · ogni colpo ti costa ${E.heroAttackCost(st, me, q)} Attacco`); }
+    if (mode === 'ab-hero') return;
+  }
   const enemy = room.enemies.find((e) => e.pos[0] === c[0] && e.pos[1] === c[1]);
   const hl = highlights(me, room);
   if (mode === 'move') {

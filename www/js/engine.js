@@ -35,15 +35,17 @@ export const inCombat = (s, room) => !!room && (s.phase === 'boss' || room.inCom
 export const modOf = (s, id) => (s.mods && s.mods[id]) || MODULES.find((m) => m.id === id);
 
 // ---------- creazione partita ----------
-export function newGame(list) {
-  const s = {
+// opts.mode: 'coop' (cooperativa, Boss finale insieme) oppure 'versus' (3 stanze, poi Arena tutti contro tutti)
+export function newGame(list, opts = {}) {
+  const mode = list.length > 1 && opts.mode === 'versus' ? 'versus' : 'coop';
+  const s = { mode, arena: false, winner: null,
     phase: 'explore', ponte: 1, seq: 0, evSeq: 0, log: [], players: [],
     decks: {
       modules: shuffle(MODULES.map((m) => m.id)), minor: shuffle([...MINOR_DECK]), elite: shuffle([...ELITE_DECK]),
       items: shuffle([...ITEM_DECK]), alarms: shuffle(ALARMS.map((a) => a.id)),
       minorD: [], eliteD: [], itemsD: [], alarmsD: [],
     },
-    bossId: pick(Object.keys(BOSSES)), bossRoom: null, mods: {}, modSeq: 0, solo: list.length === 1, soccorsi: [1, 2, 3, 4][list.length - 1],
+    bossId: pick(Object.keys(BOSSES)), bossRoom: null, mods: {}, modSeq: 0, solo: list.length === 1, soccorsi: mode === 'versus' ? 0 : [1, 1, 1, 1][list.length - 1],
   };
   for (const e of list) {
     const f = HEROES[e.hero].base;
@@ -51,7 +53,7 @@ export function newGame(list) {
       up: { vel: 0, att: 0, dif: 0, gitt: 0 }, scint: 1, items: [], stage: 'choose', choices: [], room: null, done: 0,
       ambush: 0, pending: null, sparkMod: false, pxMod: 0, ko: false, weaponOff: false });
   }
-  log(s, 'Gli Zoonauti salgono a bordo dell\'Arca. Ponte I.');
+  log(s, mode === 'versus' ? 'Sfida Tutti contro tutti: 3 stanze per potenziarvi, poi l\'Arena!' : 'Gli Zoonauti salgono a bordo dell\'Arca. Ponte I.');
   for (const p of s.players) {
     drawItem(s, p, true);
     // il Reperto di partenza è già indossato
@@ -202,6 +204,7 @@ export function enemyStats(s, room, e) {
   const st = { vel: d.vel, att: d.att, dif: d.dif, gitt: d.gitt };
   const bonus = e.boss ? 0 : 2 * (s.ponte - 1); // più forti a ogni Ponte
   st.att += bonus;
+  if (e.boss && room.team > 1) { st.att += 2 * (room.team - 1); st.dif += room.team > 2 ? 1 : 0; } // in squadra il Boss picchia più forte
   if (!e.boss && s.ponte >= 3) st.dif += 1;
   if (!e.boss) {
     if (d.tamer && room.enemies.some((x) => x.type === 'segugio' && x.tamedBy === e.uid)) st.dif += 1;
@@ -339,9 +342,26 @@ function damageHero(s, p, n, room) {
     log(s, `SOCCORSO! ${p.name} si rialza con ${p.pv} PV. Soccorsi rimasti: ${s.soccorsi}.`, p.id);
     return;
   }
-  p.pv = 0; p.ko = true; s.phase = 'lost';
-  log(s, `${p.name} è KO e non ci sono più Soccorsi. La missione è fallita.`, p.id);
+  p.pv = 0; p.ko = true;
+  if (s.arena) {
+    if (s.bossRoom) delete s.bossRoom.heroPos[p.id];
+    log(s, `${p.name} è fuori dall'Arena!`, p.id);
+    const alive = s.players.filter((x) => !x.ko);
+    if (alive.length <= 1) { s.phase = 'won'; s.winner = alive[0] ? alive[0].id : null; log(s, alive[0] ? `${alive[0].name} vince l'Arena!` : 'Nessuno resta in piedi.'); }
+    return;
+  }
+  if (s.players.some((x) => !x.ko)) {
+    // in squadra chi va KO esce di scena: i sopravvissuti proseguono e si ritrovano all'Ascensore
+    const r = s.bossRoom || p.room; if (r) delete r.heroPos[p.id];
+    p.room = null; p.stage = 'ko'; p.pending = null;
+    log(s, `${p.name} è KO e non ci sono più Soccorsi: esce dalla missione. Gli altri proseguono!`, p.id);
+    if (s.phase !== 'boss') checkElevator(s);
+    return;
+  }
+  s.phase = 'lost';
+  log(s, s.players.length > 1 ? 'Tutta la squadra è KO. La missione è fallita.' : `${p.name} è KO e non ci sono più Soccorsi. La missione è fallita.`, p.id);
 }
+const alivePlayers = (s) => s.players.filter((x) => !x.ko);
 
 function damageEnemy(s, room, e, dmg, p, source) {
   if (!room.enemies.includes(e) || dmg <= 0) return false;
@@ -653,14 +673,16 @@ function exitRoom(s, p) {
 }
 
 function checkElevator(s) {
-  if (!s.players.every((x) => x.stage === 'wait')) return;
-  for (const p of s.players) {
+  const alive = alivePlayers(s);
+  if (!alive.length || !alive.every((x) => x.stage === 'wait')) return;
+  for (const p of alive) {
     p.oss = OXYGEN_PER_DECK; p.done = 0;
   }
   s.ponte++;
+  if (s.mode === 'versus') { startArena(s); return; }
   if (s.ponte > 3) { startBoss(s); return; }
   log(s, `L'Ascensore sale. Ponte ${['', 'I', 'II', 'III'][s.ponte]}.`);
-  for (const p of s.players) startChoice(s, p);
+  for (const p of alive) startChoice(s, p);
 }
 
 function endCombatIfClear(s, p, room) {
@@ -677,17 +699,84 @@ function endCombatIfClear(s, p, room) {
 function startBoss(s) {
   s.phase = 'boss';
   const room = buildRoom(BOSS_ROOM); room.boss = true;
-  const n = s.players.length; const B = BOSSES[s.bossId];
-  const pv = B.pv + B.pvPer * n;
+  const team = alivePlayers(s);
+  const n = team.length; const B = BOSSES[s.bossId];
+  const pv = B.pv + Math.round(B.pvPer * n * (1 + 0.25 * (n - 1))); // in squadra il Boss è più robusto
   const boss = { uid: uidSeq++, boss: true, bossId: s.bossId, color: 'B', pos: [2, 0], pv, pvMax: pv, skip: false };
   room.enemies.push(boss);
   const cols = n === 1 ? [2] : n === 2 ? [1, 3] : n === 3 ? [1, 2, 3] : [0, 1, 3, 4];
-  s.players.forEach((p, i) => { room.heroPos[p.id] = [cols[i], 4]; p.stage = 'boss'; p.room = null; });
+  team.forEach((p, i) => { room.heroPos[p.id] = [cols[i], 4]; p.stage = 'boss'; p.room = null; });
   if (B.ally) spawnEnemy(s, room, B.ally, room.artigli.N, true);
-  room.order = s.players.map((p) => p.id); room.turn = 0; room.inCombat = true;
+  room.order = team.map((p) => p.id); room.turn = 0; room.inCombat = true; room.team = n;
   s.bossRoom = room;
   log(s, `Il Ponte di comando. Vi attende ${B.name}! ${B.f1}`);
   startHeroTurn(s, findPlayer(s, room.order[0]), room);
+}
+// ---------- Arena: tutti contro tutti ----------
+const ARENA = { id: 'arena', name: 'Arena del Ponte di comando', grid: { X: [[1, 1], [3, 3]], D: [[2, 2]] } };
+function startArena(s) {
+  s.phase = 'boss'; s.arena = true;
+  const room = buildRoom(ARENA); room.boss = true;
+  const team = alivePlayers(s);
+  const spots = team.length === 2 ? [[0, 4], [4, 0]] : team.length === 3 ? [[0, 4], [4, 4], [2, 0]] : [[0, 4], [4, 4], [4, 0], [0, 0]];
+  team.forEach((p, i) => { room.heroPos[p.id] = spots[i] || [2, 4]; p.stage = 'boss'; p.room = null; p.pending = null; p.pv = pvMax(p); p.oss = OXYGEN_PER_DECK; });
+  room.order = team.map((p) => p.id); room.turn = 0; room.inCombat = true;
+  s.bossRoom = room;
+  if (team.length <= 1) { s.phase = 'won'; s.winner = team[0] ? team[0].id : null; log(s, team[0] ? `${team[0].name} è l'unico rimasto: vince l'Arena!` : 'Nessuno è arrivato all\'Arena.'); return; }
+  log(s, 'L\'Arena! Tutti contro tutti, a turni. PV pieni per tutti: vince l\'ultimo in piedi.');
+  startHeroTurn(s, findPlayer(s, room.order[0]), room);
+}
+// difesa di un eroe nell'Arena: la Difesa del suo ultimo turno (o la sua Difesa base + 3 se non ha ancora giocato)
+export function heroDefense(s, q) {
+  const room = s.bossRoom; const t = room && room.hs[q.id];
+  return t && t.dif ? t.dif : heroStats(s, q, room).dif + 3;
+}
+// ogni danno a un rivale costa metà della sua Difesa, per eccesso
+export function heroAttackCost(s, p, q) {
+  const room = s.bossRoom; const t = room.hs[p.id];
+  let c = Math.ceil(heroDefense(s, q) / 2);
+  const ar = eqOf(p, 'artigli'); if (ar && !p.weaponOff && t && !t.art) c -= lvOf(ar);
+  return Math.max(1, c);
+}
+export function rivalTargets(s, p) {
+  const room = s.bossRoom; if (!s.arena || !room) return [];
+  const from = room.heroPos[p.id]; if (!from) return [];
+  const g = heroStats(s, p, room).gitt;
+  return Object.entries(room.heroPos).filter(([pid, pos]) => pid !== p.id && rng(from, pos) <= g && los(room, from, pos, p.hero === 'kiro' && p.evo)).map(([pid]) => pid);
+}
+export const arenaAbilityKind = (id) => (['cura', 'rinascita'].includes(id) ? 'heal' : ['razzia', 'saccheggio'].includes(id) ? 'buff' : 'hit');
+function arenaAbility(s, p, room, a) {
+  const id = heroForm(p).ability.id; const t = room.hs[p.id];
+  const kind = arenaAbilityKind(id);
+  if (kind === 'heal') { heal(p, p.evo ? 3 : 2); log(s, `${p.name} si cura.`, p.id); return; }
+  if (kind === 'buff') { t.att += p.evo ? 3 : 2; log(s, `${p.name}: +${p.evo ? 3 : 2} Attacco.`, p.id); return; }
+  const q = findPlayer(s, a.targetHero);
+  if (!q || q.ko || !rivalTargets(s, p).includes(q.id)) return 'Scegli un rivale in gittata e in vista.';
+  const n = p.evo ? 2 : 1;
+  log(s, `${p.name} usa ${heroForm(p).ability.name} su ${q.name}: ${n} ${n > 1 ? 'danni' : 'danno'}.`, p.id);
+  damageHero(s, q, n, room);
+}
+function passBossTurn(s, room) {
+  if (s.arena) { nextArenaTurn(s, room); return; }
+  room.turn++;
+  while (room.turn < room.order.length && findPlayer(s, room.order[room.turn]).ko) room.turn++;
+  if (room.turn < room.order.length) { startHeroTurn(s, findPlayer(s, room.order[room.turn]), room); return; }
+  monsterPhase(s, room);
+  if (s.phase !== 'boss') return;
+  const alive = room.order.filter((pid) => !findPlayer(s, pid).ko);
+  newRound(s, room, alive);
+  if (s.phase !== 'boss') return;
+  room.turn = room.order.findIndex((pid) => !findPlayer(s, pid).ko);
+  if (room.turn >= 0) startHeroTurn(s, findPlayer(s, room.order[room.turn]), room);
+}
+function nextArenaTurn(s, room) {
+  for (let k = 0; k <= room.order.length; k++) {
+    room.turn++;
+    if (room.turn >= room.order.length) { room.turn = 0; newRound(s, room, room.order.filter((pid) => !findPlayer(s, pid).ko)); }
+    if (s.phase !== 'boss') return;
+    const q = findPlayer(s, room.order[room.turn]);
+    if (q && !q.ko) { startHeroTurn(s, q, room); return; }
+  }
 }
 function checkBossPhase(s, room) {
   const boss = room.enemies.find((e) => e.boss);
@@ -701,13 +790,14 @@ export function apply(s, pid, a) {
   if (!p || s.phase === 'lost' || s.phase === 'won') return 'Partita finita.';
   let r;
   try { r = act(s, p, a) || null; } catch (err) { console.error(err); return 'Azione non valida.'; }
+  if (s.phase === 'boss' && s.bossRoom) { const room = s.bossRoom; const cur = findPlayer(s, room.order[room.turn]); if (cur && cur.ko) passBossTurn(s, room); }
   for (const q of s.players) trimItems(s, q); // zaino troppo pieno: chiede cosa lasciare appena non c'è un'altra scelta in sospeso
   return r;
 }
 
 export function isMyTurn(s, p) {
   if (s.phase !== 'boss') return true;
-  const room = s.bossRoom; return room.order[room.turn] === p.id;
+  const room = s.bossRoom; return room.order[room.turn] === p.id && !p.ko;
 }
 
 function act(s, p, a) {
@@ -739,10 +829,18 @@ function act(s, p, a) {
     log(s, `${p.name} dà ${itemName(it.id, lvOf(it))} a ${to.name}.`, p.id); return;
   }
   const room = roomOf(s, p);
+  if (!room && a.type === 'use') {
+    // nell'Ascensore si possono usare i consumabili che curano o danno ossigeno
+    const it = p.items[a.idx]; if (!it) return;
+    if (!['stim', 'nano', 'bombola'].includes(it.id)) return 'Questo si usa in una stanza.';
+    if (it.id === 'stim') heal(p, 2); else if (it.id === 'nano') heal(p, 99); else p.oss = Math.min(6, p.oss + 3);
+    log(s, `${p.name} usa ${ITEMS[it.id].name}.`, p.id); removeItem(s, p, it); return;
+  }
   if (!room) return 'Non sei in una stanza.';
   const boss = s.phase === 'boss';
   const combat = inCombat(s, room);
   if (boss && !isMyTurn(s, p) && a.type !== 'use') return 'Non è il tuo turno.';
+  if (p.ko) return 'Sei fuori gioco.';
   const t = combat ? room.hs[p.id] : null;
   if (combat && !t) return 'Attendi il tuo turno.';
 
@@ -777,6 +875,27 @@ function act(s, p, a) {
   }
   const spendVel = (n) => { if (!combat) return true; if (t.vel < n) return false; t.vel -= n; return true; };
 
+  if (s.arena) {
+    if (a.type === 'attackHero') {
+      if (t.phase !== 'act') return 'Prima assegna i dadi Energia.';
+      const q = findPlayer(s, a.target);
+      if (!q || q.ko || !rivalTargets(s, p).includes(q.id)) return 'Rivale fuori gittata o non in vista.';
+      const cost = heroAttackCost(s, p, q);
+      if (t.att < cost) return `Servono ${cost} punti Attacco.`;
+      t.att -= cost; if (eqOf(p, 'artigli')) t.art = true;
+      log(s, `${p.name} colpisce ${q.name} (Difesa ${heroDefense(s, q)}): 1 danno.`, p.id);
+      damageHero(s, q, 1, room);
+      return;
+    }
+    if (a.type === 'ability') {
+      if (t.phase !== 'act') return 'Prima assegna i dadi Energia.';
+      if (t.ability) return 'Abilità già usata in questo turno.';
+      const err = arenaAbility(s, p, room, a); if (err) return err;
+      t.ability = true; spendOss(s, p, 1); return;
+    }
+    if (a.type === 'use' && p.items[a.idx] && p.items[a.idx].id === 'granata') return 'Nell\'Arena la Granata non si può usare.';
+    if (['attack', 'exit'].includes(a.type)) return 'Nell\'Arena si colpiscono i rivali.';
+  }
   switch (a.type) {
     case 'move': {
       const r = reachable(s, p, room, combat ? t.vel : null);
@@ -836,19 +955,11 @@ function act(s, p, a) {
     case 'end': {
       if (!combat) return;
       t.phase = 'done';
-      if (boss) {
-        room.turn++;
-        if (room.turn < room.order.length) { startHeroTurn(s, findPlayer(s, room.order[room.turn]), room); return; }
-        monsterPhase(s, room);
-        if (s.phase !== 'boss') return;
-        newRound(s, room, room.order);
-        room.turn = 0; startHeroTurn(s, findPlayer(s, room.order[0]), room);
-        return;
-      }
+      if (boss) { passBossTurn(s, room); return; }
       monsterPhase(s, room);
       if (s.phase === 'lost') return;
       newRound(s, room, [p.id]);
-      if (room.inCombat && room.enemies.length) startHeroTurn(s, p, room);
+      if (room.inCombat && room.enemies.length && !p.ko) startHeroTurn(s, p, room);
       break;
     }
     case 'exit': {
