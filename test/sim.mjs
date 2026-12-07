@@ -1,6 +1,6 @@
 // Simulazione di molte partite con giocatori automatici, per controllare regole e bilanciamento.
 // Uso: N=400 P=2 H=ursa node test/sim.mjs
-import { newGame, apply, roomOf, reachable, heroStats, attackTargets, isMyTurn, K, dist, rng, heroForm, heroTotals, attackCost, pvMax, inCombat, los } from '../www/js/engine.js';
+import { newGame, apply, mergeTwin, rivalTargets, heroAttackCost, arenaAbilityKind, roomOf, reachable, heroStats, attackTargets, isMyTurn, K, dist, rng, heroForm, heroTotals, attackCost, pvMax, inCombat, los } from '../www/js/engine.js';
 import { STAT_MAX, ENEMIES, ITEMS } from '../www/js/data.js';
 const heroes = ['ursa', 'rakka', 'vex', 'kiro', 'strix', 'pell', 'gekk', 'brann'];
 
@@ -33,12 +33,15 @@ function bot(s, p) {
       return { type: 'answer', heal: true };
     }
     if (p.pending.type === 'drop') {
+      for (let i = 0; i < p.items.length; i++) if (mergeTwin(p, i) >= 0) return { type: 'merge', idx: i };
       const loose = p.items.map((x, i) => [x, i]).filter(([x]) => !x.eq && ITEMS[x.id].type !== 'chiave');
       loose.sort((a, b) => ITEMS[a[0].id].value - ITEMS[b[0].id].value);
       return { type: 'answer', idx: loose[0][1] };
     }
     return { type: 'answer', yes: false };
   }
+  // fonde i doppioni di armi e corazze
+  for (let i = 0; i < p.items.length; i++) if (mergeTwin(p, i) >= 0) return { type: 'merge', idx: i };
   // equipaggia i Reperti migliori (nulla si equipaggia da solo)
   for (let i = 0; i < p.items.length; i++) {
     const it = p.items[i]; const ty = ITEMS[it.id].type;
@@ -61,6 +64,7 @@ function bot(s, p) {
     return { type: 'exit' };
   }
   const t = room.hs[p.id];
+  if (s.arena && t.phase === 'act') return arenaBot(s, p, room, t);
   if (t.phase === 'energy') {
     if (p.hero === 'vex' && t.flips < (p.evo ? 2 : 1)) { const i = t.dice.indexOf(Math.min(...t.dice)); if (t.dice[i] <= 2) return { type: 'flip', die: i }; }
     if (p.hero === 'strix' && (room.perCombat['riav' + p.id] || 0) < (p.evo ? 2 : 1) && t.dice.reduce((a, b) => a + b, 0) <= 7) return { type: 'reroll' };
@@ -120,6 +124,28 @@ function bot(s, p) {
   return { type: 'end' };
 }
 
+// giocatore automatico nell'Arena: abilità, colpi ai rivali, poi si avvicina
+function arenaBot(s, p, room, t) {
+  const id = heroForm(p).ability.id; const kind = arenaAbilityKind(id);
+  const tg = rivalTargets(s, p);
+  if (!t.ability && p.oss > 0) {
+    if (kind === 'heal' && p.pv < pvMax(p)) return { type: 'ability' };
+    if (kind === 'buff' && tg.length) return { type: 'ability' };
+    if (kind === 'hit' && tg.length) return { type: 'ability', targetHero: tg[0] };
+  }
+  const can = tg.map((pid) => s.players.find((x) => x.id === pid)).filter((q) => t.att >= heroAttackCost(s, p, q));
+  if (can.length) { can.sort((a, b) => a.pv - b.pv); return { type: 'attack' + 'Hero', target: can[0].id }; }
+  if (!t.moved && t.vel >= 2) {
+    t.moved = true;
+    const me = room.heroPos[p.id]; const others = Object.entries(room.heroPos).filter(([pid]) => pid !== p.id).map(([, pos]) => pos);
+    const r = reachable(s, p, room, t.vel); let best = null, bd = 99;
+    for (const k of Object.keys(r)) { const c = k.split(',').map(Number); const d = Math.min(...others.map((o) => rng(c, o))); if (d < bd) { bd = d; best = c; } }
+    if (best && Math.min(...others.map((o) => rng(me, o))) > bd) return { type: 'move', to: best };
+  }
+  return { type: 'end' };
+}
+
+const missions = {};
 let results = { won: 0, lost: 0, stuck: 0 }; const errors = {}; const deaths = {}; const byN = {}; const perHero = {};
 const N = Number(process.env.N || 400), FIX = process.env.P ? Number(process.env.P) : null;
 let turns = 0; const XPR = { minor: 15, elite: 25, room: 30, ponte: 80, evolve: 100, spark: 10, win: 500, lose: 40, boss: 250 };
@@ -129,9 +155,12 @@ function xdiff(o, n) { let x = 0; if (o.key && o.key === n.key) { for (const [u,
 for (let g = 0; g < N; g++) {
   const n = FIX || 1 + (g % 4);
   const hs = process.env.H ? [process.env.H] : [...heroes].sort(() => Math.random() - 0.5).slice(0, n);
-  const s = newGame(hs.map((h, i) => ({ id: 'p' + i, name: 'G' + i, hero: h })));
+  const VS = process.env.VS === '1';
+  const s = newGame(hs.map((h, i) => ({ id: 'p' + i, name: 'G' + i, hero: h })), { mode: VS ? 'versus' : 'coop' });
   let steps = 0; let xs = xsnap(s), xp = 0;
-  while (s.phase !== 'won' && s.phase !== 'lost' && steps < 8000) {
+  const ENDLESS = process.env.ENDLESS === '1';
+  while (s.phase !== 'won' && s.phase !== 'lost' && steps < (ENDLESS ? 60000 : 8000)) {
+    if (s.phase === 'mission') { if (ENDLESS) { apply(s, s.players[0].id, { type: 'nextMission' }); continue; } s.phase = 'won'; break; }
     let acted = false;
     for (const p of s.players) {
       if (s.phase === 'won' || s.phase === 'lost') break;
@@ -143,6 +172,7 @@ for (let g = 0; g < N; g++) {
     }
     if (!acted) break;
   }
+  if (ENDLESS) { missions[s.mission] = (missions[s.mission] || 0) + 1; }
   if (s.phase === 'won') xpWin.push(xp + XPR.win + XPR.boss); else if (s.phase === 'lost') xpLose.push(xp + XPR.lose);
   byN[n] = byN[n] || [0, 0]; byN[n][1]++;
   if (s.phase === 'won') { results.won++; byN[n][0]++; }
@@ -157,5 +187,6 @@ console.log('sconfitte per fase', deaths);
 console.log('vittorie per eroe', Object.fromEntries(Object.entries(perHero).map(([k, v]) => [k, pct(v)])));
 const med = (a) => { const b = [...a].sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
 console.log('PE partita (eroe 1): vinte mediana', med(xpWin), 'perse mediana', med(xpLose), 'media', Math.round([...xpWin, ...xpLose].reduce((a, b) => a + b, 0) / Math.max(1, xpWin.length + xpLose.length)));
+if (Object.keys(missions).length) console.log('missione raggiunta (eroe solo)', missions);
 if (Object.keys(errors).length) console.log('errori', errors);
 if (results.stuck) process.exitCode = 1;
