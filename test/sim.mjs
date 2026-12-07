@@ -2,6 +2,8 @@
 // Uso: N=400 P=2 H=ursa node test/sim.mjs
 import { newGame, apply, mergeTwin, rivalTargets, heroAttackCost, arenaAbilityKind, roomOf, reachable, heroStats, attackTargets, isMyTurn, K, dist, rng, heroForm, heroTotals, attackCost, pvMax, inCombat, los } from '../www/js/engine.js';
 import { STAT_MAX, ENEMIES, ITEMS } from '../www/js/data.js';
+import * as ENG from '../www/js/engine.js';
+const statCap = ENG.statCap || (() => 99); // limite dei potenziamenti (5 prima dell'evoluzione)
 const heroes = ['ursa', 'rakka', 'vex', 'kiro', 'strix', 'pell', 'gekk', 'brann'];
 
 const okFrom = (s, room, st, c, e) => rng(c, e.pos) <= (e.boss && s.bossId === 'sssyra' && room.phase2 ? Math.min(3, st.gitt) : st.gitt) && los(room, c, e.pos);
@@ -26,7 +28,7 @@ function bot(s, p) {
     if (p.pending.type === 'reward') {
       if (p.pv <= pvMax(p) - 3) return { type: 'answer', heal: true };
       const f = heroForm(p);
-      for (const k of ['dif', 'att', 'vel', 'att', 'gitt']) if (f[k] + p.up[k] < STAT_MAX[k] && (k !== 'gitt' || f.gitt + p.up.gitt < 5)) {
+      for (const k of ['dif', 'att', 'vel', 'att', 'gitt']) if (f[k] + p.up[k] < Math.min(statCap(p), STAT_MAX[k] + (p.evo ? 3 : 0)) && (k !== 'gitt' || f.gitt + p.up.gitt < 5)) {
         if (k === 'dif' && f.dif + p.up.dif > f.att + p.up.att + 1) continue;
         return { type: 'answer', stat: k };
       }
