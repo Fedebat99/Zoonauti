@@ -108,8 +108,10 @@ const ENEMY_COLOR = { R: '#E5484D', N: '#1b1b1b', G: '#7d8696', O1: '#E5873A', O
 // ---------- invio azioni ----------
 function send(a) {
   const me0 = myPlayer();
+  S.lastAct = a.type === 'ability' ? 'ability' : a.type === 'use' && me0 && me0.items[a.idx] && me0.items[a.idx].id === 'granata' ? 'granata' : a.type === 'attack' ? 'attack' : S.lastAct;
   if (a.type === 'merge') trophy('merge');
-  if (a.type === 'answer' && a.pick != null && me0 && me0.pending && me0.pending.type === 'shopItem') trophy('buy');
+  if (a.type === 'answer' && a.pick != null && me0 && me0.pending && me0.pending.type === 'shopItem') { S.runBuys = (S.runBuys || 0) + 1; trophy('buy'); trophy('run', { buys: S.runBuys, altar: S.runAltar || 0 }); }
+  if (a.type === 'answer' && a.yes && me0 && me0.pending && me0.pending.type === 'altare') { S.runAltar = (S.runAltar || 0) + 1; trophy('run', { buys: S.runBuys || 0, altar: S.runAltar }); }
   if (S.mode === 'client') { S.net.send({ t: 'act', a }); return; }
   const err = E.apply(S.state, S.myId, a);
   if (err) toast(err);
@@ -271,14 +273,14 @@ function resumeGame() {
 // ---------- esperienza del Pass ed effetti sonori, ricavati dai cambiamenti di stato ----------
 function myHero() { const me = myPlayer(); return me ? me.hero : S.passHero; }
 function setPassHero(h) { if (HEROES[h]) { S.passHero = h; store.set('zoo_passhero', h); } }
-function beginRun() { S.bossSeen = null; S.runSoc = false; S.runRoomHurt = false; S.runXp = 0; S.runUnlocks = []; S.runHero = myHero(); setPassHero(S.runHero); S.runStartLevel = P.heroLevel(S.runHero); S.snap = snapOf(S.state); S.roll = null; }
+function beginRun() { S.bossSeen = null; S.runSoc = false; S.runRoomHurt = false; S.runBuys = 0; S.runAltar = 0; S.runMin = 1; S.lastAct = null; S.runXp = 0; S.runUnlocks = []; S.runHero = myHero(); setPassHero(S.runHero); S.runStartLevel = P.heroLevel(S.runHero); S.snap = snapOf(S.state); S.roll = null; }
 function snapOf(st) {
   const me = st && st.players.find((p) => p.id === S.myId); if (!me) return null;
   const room = E.roomOf(st, me);
   const key = st.phase === 'boss' ? 'boss' : (me.stage === 'room' && room ? `${st.ponte}-${me.done}-${room.mod}` : 'none');
   const t = room && room.hs && room.hs[me.id];
   return {
-    phase: st.phase, ponte: st.ponte, key, pv: me.pv, px: me.px, items: me.items.length, scint: me.scint, evo: me.evo,
+    phase: st.phase, ponte: st.ponte, mission: st.mission || 1, round: room ? room.round : 0, pvMax: E.pvMax(me), key, pv: me.pv, px: me.px, items: me.items.length, scint: me.scint, evo: me.evo,
     soc: st.soccorsi, lv2: { arma: me.items.some((x) => x.eq && x.lv > 1 && ITEMS[x.id].type === 'arma'), corazza: me.items.some((x) => x.eq && x.lv > 1 && ITEMS[x.id].type === 'corazza') },
     combat: !!(room && E.inCombat(st, room)), pos: room && room.heroPos[me.id] ? room.heroPos[me.id].join(',') : '',
     enemies: room ? Object.fromEntries(room.enemies.map((e) => [e.uid, { pv: e.pv, type: e.type, boss: !!e.boss }])) : {},
@@ -323,16 +325,25 @@ function observe() {
   if (kills) trophy('kill', { n: kills });
   if (n.ponte > o.ponte && n.phase !== 'boss') trophy('ponte');
   if (n.ponte > o.ponte && o.phase !== 'boss' && n.phase === 'boss' && !S.state.arena) trophy('ponte');
-  if (n.evo && !o.evo) trophy('evolve', { hero: myHero() });
+  if (n.evo && !o.evo) trophy('evolve', { hero: myHero(), ponte: n.ponte });
   if (n.phase === 'boss' && o.phase !== 'boss' && !S.state.arena) trophy('bossArrive', { arma2: n.lv2.arma, corazza2: n.lv2.corazza });
   if (n.itemIds.length !== o.itemIds.length) trophy('found');
-  if (n.phase !== o.phase && n.phase === 'won') {
+  if (n.phase === 'lost' && o.phase !== 'lost' && S.state.solo) store.set('zoo_best_mission', String(Math.max(Number(store.get('zoo_best_mission')) || 1, n.mission)));
+  if (n.mission > o.mission) { trophy('mission', { n: n.mission }); S.runMin = 1; S.runSoc = false; }
+  if (n.px >= 9 && o.px < 9) trophy('px', { px: n.px });
+  if (n.pvMax) S.runMin = Math.min(S.runMin == null ? 1 : S.runMin, n.pv / n.pvMax);
+  if (o.combat && !n.combat && n.key === o.key && o.round === 1 && kills > 0 && n.phase !== 'boss') trophy('fulmine');
+  if (kills >= 3 && S.lastAct === 'granata') trophy('boom');
+  const bossDown = n.phase !== o.phase && (n.phase === 'mission' || (n.phase === 'won' && o.phase !== 'mission'));
+  if (bossDown) {
     const me = myPlayer(); const st = S.state;
-    if (st.arena) { if (st.winner === S.myId) trophy('win', { arena: true }); }
-    else if (me && !me.ko) trophy('win', { bossId: st.bossId, hero: me.hero, players: st.players.length, socUsed: !!S.runSoc, evo: me.evo, pv: me.pv });
+    if (st.arena) { if (st.winner === S.myId) trophy('win', { arena: true, collapse: st.bossRoom && st.bossRoom.round >= E.ARENA_COLLAPSE, full: me && me.pv >= E.pvMax(me) }); }
+    else if (me && !me.ko) trophy('win', { bossId: st.bossId, hero: me.hero, players: st.players.length, socUsed: !!S.runSoc, evo: me.evo, pv: me.pv,
+      finisher: S.lastAct === 'ability', full: me.pv >= E.pvMax(me), noEq: !me.items.some((x) => x.eq), rock: (S.runMin == null ? 1 : S.runMin) >= 0.5 });
+    if (st.solo && st.mission) trophy('mission', { n: st.mission });
   }
   const lostArena = S.state.arena && S.state.winner !== S.myId;
-  if (n.phase !== o.phase && n.phase === 'won' && !lostArena) { xp += P.XP_RULES.win + P.XP_RULES.boss; fx.clear(); fx.add('victory'); }
+  if (bossDown && !lostArena) { xp += P.XP_RULES.win + P.XP_RULES.boss; fx.clear(); fx.add('victory'); }
   if (n.phase !== o.phase && (n.phase === 'lost' || (n.phase === 'won' && lostArena))) { xp += P.XP_RULES.lose; fx.clear(); fx.add('defeat'); }
   SFX_ORDER.filter((k) => fx.has(k)).slice(0, 2).forEach((k, i) => setTimeout(() => sfx(k), i * 120));
   if (xp > 0) gainXp(xp);
@@ -369,6 +380,7 @@ function musicFor() {
   if (S.screen !== 'game' || !S.state) return 'tema';
   const st = S.state;
   if (st.phase === 'won' || st.phase === 'lost') return null;
+  if (st.phase === 'mission') return 'menu';
   if (st.phase === 'boss') return 'boss';
   const me = myPlayer(); const room = me && E.roomOf(st, me);
   if (room && E.inCombat(st, room)) return 'scontro';
@@ -442,7 +454,7 @@ function viewHome() {
     <div class="mh-logo"><span class="mh-word">ZOONAUTI</span><span class="mh-sub">L'Arca dei Precursori</span></div>
     ${sv ? (() => { const p = sv.state.players.find((x) => x.id === sv.myId) || sv.state.players[0]; const where = sv.state.phase === 'boss' ? 'Ponte di comando' : 'Ponte ' + ['', 'I', 'II', 'III'][Math.min(3, sv.state.ponte)];
       return `<div class="mh-save"><div class="mh-sv-t"><small>Partita in corso</small><b>${esc(E.heroName(p))} · ${where}</b></div><button class="mh-cta small" data-act="resume">${HI.play}<span>Continua</span></button><button class="mh-x" data-act="drop-save" aria-label="Abbandona">✕</button></div>`; })() : ''}
-    <button class="mh-cta" data-act="go-solo"><span class="mh-cta-ic">${HI.play}</span><span class="mh-cta-t"><b>${sv ? 'Nuova partita' : 'Gioca'}</b><small>Avventura in solitario</small></span></button>
+    <button class="mh-cta" data-act="go-solo"><span class="mh-cta-ic">${HI.play}</span><span class="mh-cta-t"><b>${sv ? 'Nuova partita' : 'Gioca'}</b><small>Missioni infinite · record Missione ${Math.max(Number(store.get('zoo_best_mission', 1)) || 1, T.bestMission())}</small></span></button>
     <div class="mh-grid">
       ${tile('go-host', HI.host, 'Multigiocatore', 'Crea una partita')}
       ${tile('go-join', HI.join, 'Unisciti', 'Con un codice')}
@@ -458,7 +470,7 @@ function viewHome() {
     </div>
     ${S.err ? `<div class="center" style="color:var(--rosso)">${esc(S.err)}</div>` : ''}
     <div class="mh-foot"><button data-act="rules">${HI.info}Come si gioca</button><button data-act="legend">${HI.grid}Legenda</button></div>
-    <div class="mh-ver">Versione 2.8 · 7 dic</div>
+    <div class="mh-ver">Versione 2.9 · 7 dic</div>
   </div>`;
 }
 function viewSoloPick() {
@@ -572,6 +584,7 @@ function viewGame() {
   const st = S.state; const me = myPlayer();
   if (!me) return '<div class="center muted">Caricamento…</div>';
   if ((st.phase === 'won' || st.phase === 'lost') && !S.anim) return viewEnd();
+  if (st.phase === 'mission' && !S.anim) return viewMission();
   let body;
   if (st.bossRoom || me.stage === 'room') body = viewRoom(me);
   else if (me.stage === 'choose') body = `<div class="g-main">${viewChoose(me)}</div>`;
@@ -583,7 +596,8 @@ function viewGame() {
 }
 function gameHud(me) {
   const st = S.state; const h = HEROES[me.hero]; const cos = cosOf(me.id);
-  const where = st.arena ? 'Arena · tutti contro tutti' : st.bossRoom ? 'Ponte di comando · scontro finale' : st.mode === 'versus' ? `Sfida · Stanza ${Math.min(me.done + 1, 3)} di 3` : `Ponte ${['', 'I', 'II', 'III'][Math.min(3, st.ponte)]} · Stanza ${Math.min(me.done + 1, 3)} di 3`;
+  const mis = st.solo && (st.mission || 1) > 1 ? `Missione ${st.mission} · ` : '';
+  const where = st.arena ? `Arena · round ${st.bossRoom ? st.bossRoom.round : 1}` : mis + (st.bossRoom ? 'Ponte di comando · scontro finale' : st.mode === 'versus' ? `Sfida · Stanza ${Math.min(me.done + 1, 3)} di 3` : `Ponte ${['', 'I', 'II', 'III'][Math.min(3, st.ponte)]} · Stanza ${Math.min(me.done + 1, 3)} di 3`);
   const ava = hasArt(me.hero) ? `<span class="g-ava" style="${faceStyle(me.hero, me.evo)}${cos.skin ? ';filter:' + cos.skin : ''}"></span>` : `<span class="g-ava" style="background:${h.color}">${h.name[0]}</span>`;
   const keys = me.items.filter((x) => x.id === 'chiave').length;
   const n = me.items.length;
@@ -640,7 +654,9 @@ function viewRoom(me) {
 function rivalStrip(me, room) {
   const st = S.state;
   const list = st.players.filter((q) => q.id !== me.id && !q.ko);
-  return `<div class="g-foes rivals">${list.map((q) => `<div class="g-foe rival" data-act="noop"><span class="g-ava sm" style="${hasArt(q.hero) ? faceStyle(q.hero, q.evo) : 'background:' + HEROES[q.hero].color}"></span><b>${esc(q.name)}</b><small>♥ ${q.pv}/${E.pvMax(q)} · Dif ${E.heroDefense(st, q)}</small></div>`).join('')}</div>`;
+  const r = room.round; const C = E.ARENA_COLLAPSE;
+  const warn = r >= C ? `<div class="collapse on">Collasso dell'Arena: −${r >= C + 4 ? 2 : 1} PV a tutti a ogni round</div>` : `<div class="collapse">Round ${r} · l'Arena collassa dal round ${C}: −1 PV a tutti a ogni round</div>`;
+  return `${warn}<div class="g-foes rivals">${list.map((q) => `<div class="g-foe rival" data-act="noop"><span class="g-ava sm" style="${hasArt(q.hero) ? faceStyle(q.hero, q.evo) : 'background:' + HEROES[q.hero].color}"></span><b>${esc(q.name)}</b><small>♥ ${q.pv}/${E.pvMax(q)} · Dif ${E.heroDefense(st, q)}</small></div>`).join('')}</div>`;
 }
 function foeStrip(me, room) {
   const st = S.state;
@@ -731,6 +747,23 @@ function hintText(me, room, t) {
   if (t.vel >= 2) return 'Azzurro = muoviti (2 dritto, 3 in diagonale) · poi Fine turno';
   return 'Hai finito i punti: tocca Fine turno.';
 }
+function viewMission() {
+  const st = S.state; const me = myPlayer(); const b = BOSSES[st.bossId]; const n = st.mission || 1;
+  const bestKey = 'zoo_best_mission'; const best = Math.max(Number(store.get(bestKey, 1)) || 1, n + 1);
+  return `<div class="stack mission-end">
+    <div class="center"><div class="kicker">Missione ${n} completata</div><h1 style="color:var(--cyan);margin:4px 0">${esc(b.name)} è sconfitto!</h1>
+    <div class="muted">${esc(E.heroName(me))} è pronto per una nuova Arca.</div></div>
+    ${PX.has(`boss_${st.bossId}.png`) ? `<img class="mission-boss" src="${PX.url(`boss_${st.bossId}.png`)}" alt="">` : ''}
+    <div class="card stack">
+      <div class="kicker">Missione ${n + 1}</div>
+      <div>Un'altra Arca, un nuovo Boss. I nemici diventano più forti: <b>Attacco +${n}</b>${Math.floor(n / 2) ? `, <b>Difesa +${Math.floor(n / 2)}</b>` : ''}, più PV e più nemici élite. Il Boss ha il ${30 * n}% di PV in più.</div>
+      <div class="sub">Tieni il tuo eroe, le statistiche, l'evoluzione e lo Zaino. Ripartisci con PV pieni, 6 O₂ e 1 Soccorso.</div>
+      <div class="sub">Record: <b>Missione ${best}</b></div>
+    </div>
+    <button class="btn primary" data-act="next-mission" style="min-height:58px">Avanti: Missione ${n + 1}</button>
+    <button class="btn" data-act="end-run">Termina l'avventura</button>
+  </div>`;
+}
 function viewEnd() {
   const st = S.state;
   const won = st.arena ? st.winner === S.myId : st.phase === 'won';
@@ -738,6 +771,7 @@ function viewEnd() {
   return `<div class="end stack">
     <div class="kicker">${st.arena ? 'Arena · tutti contro tutti' : won ? 'Missione compiuta' : 'Missione fallita'}</div>
     <h1 style="color:${won ? 'var(--cyan)' : 'var(--rosso)'}">${won ? 'Vittoria!' : 'Sconfitta'}</h1>
+    ${st.solo && !st.arena ? `<div class="kicker" style="margin-top:6px">${won ? 'Avventura conclusa' : 'Sei caduto'} alla Missione ${st.mission || 1} · record Missione ${Math.max(Number(store.get('zoo_best_mission', 1)) || 1, st.mission || 1)}</div>` : ''}
     <div class="muted">${st.arena ? (won ? 'Sei l\'ultimo in piedi: l\'Arena è tua!' : champ ? `Ha vinto ${esc(champ.name)}. Ritenta!` : 'Nessun vincitore.') : won ? 'Il Boss è caduto e l\'Arca è vostra.' : 'L\'Arca ha avuto la meglio. Riprova con un nuovo percorso.'}</div>
     <div class="card passend"><div class="kicker">Pass di ${HEROES[S.runHero || myHero()].name}</div><div class="bigxp">+${S.runXp} PE</div>
       <div class="sub" style="margin-bottom:6px">Livello ${S.runStartLevel} → <b>${P.heroLevel(S.runHero || myHero())}</b></div>${xpBar(S.runHero || myHero())}
@@ -1440,6 +1474,7 @@ function backdropFor() {
   if (S.screen === 'pass' || S.screen === 'store') return 'sfondo_pass.jpg';
   if (S.screen !== 'game' || !S.state) return 'sfondo_menu.jpg';
   const st = S.state;
+  if (st.phase === 'mission') return 'sfondo_vittoria.jpg';
   if (st.phase === 'won') return st.arena && st.winner !== S.myId ? 'sfondo_sconfitta.jpg' : 'sfondo_vittoria.jpg';
   if (st.phase === 'lost') return 'sfondo_sconfitta.jpg';
   if (st.arena) return 'sfondo_partita.jpg';
@@ -1568,6 +1603,8 @@ function handle(act, ds) {
     case 'tut-skip': return tutNext(true);
     case 'tut-quit': return tutQuit();
     case 'lobby-mode': if (S.mode === 'host' && S.lobby) { S.lobby.mode = ds.m; S.net.broadcast({ t: 'lobby', lobby: S.lobby }); } return render();
+    case 'next-mission': store.set('zoo_best_mission', Math.max(Number(store.get('zoo_best_mission', 1)) || 1, (S.state.mission || 1) + 1)); S.bossSeen = null; return send({ type: 'nextMission' });
+    case 'end-run': return send({ type: 'endRun' });
     case 'elev-bag': S.ui.elevBag = !S.ui.elevBag; return render();
     case 'equip': return send({ type: 'equip', idx: Number(ds.i) });
     case 'merge': return send({ type: 'merge', idx: Number(ds.i) });

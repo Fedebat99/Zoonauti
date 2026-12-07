@@ -28,6 +28,26 @@ export const TROPHIES = [
   { id: 'graffio', tier: 'oro', name: 'Senza un graffio', text: 'Libera una stanza del Ponte III senza subire danni.' },
   { id: 'arsenale', tier: 'oro', name: 'Arsenale completo', text: 'Arriva al Ponte di comando con un\'arma e una corazza di livello II equipaggiate.' },
   { id: 'collezione', tier: 'oro', name: 'Collezione completa', text: 'Trova tutti i Reperti.', goal: REPERTI.length, prog: () => REPERTI.filter(P.isFound).length },
+  // missioni infinite
+  { id: 'missione2', tier: 'bronzo', name: 'Ancora un giro', text: 'Inizia la Missione 2 dell\'avventura in solitario.' },
+  { id: 'missione3', tier: 'argento', name: 'Instancabile', text: 'Raggiungi la Missione 3.' },
+  { id: 'missione5', tier: 'oro', name: 'Oltre ogni limite', text: 'Raggiungi la Missione 5.' },
+  { id: 'missione10', tier: 'oro', name: 'Leggenda infinita', text: 'Raggiungi la Missione 10.' },
+  // imprese particolari durante la partita
+  { id: 'paperone', tier: 'bronzo', name: 'Tasche piene', text: 'Arriva a 9 PX, il massimo.' },
+  { id: 'fulmine', tier: 'argento', name: 'Fulmine', text: 'Libera una stanza con nemici già nel primo turno dello scontro.' },
+  { id: 'boom', tier: 'argento', name: 'Boom!', text: 'Sconfiggi 3 nemici con una sola Granata.' },
+  { id: 'cliente', tier: 'argento', name: 'Cliente affezionato', text: 'Compra 3 Reperti dal Mercante nella stessa partita.' },
+  { id: 'devoto', tier: 'argento', name: 'Devoto dei Precursori', text: 'Usa l\'Altare 3 volte nella stessa partita.' },
+  { id: 'fabbro5', tier: 'argento', name: 'Maestro fabbro', text: 'Fondi 5 coppie di Reperti.', goal: 5, prog: (st) => st.merges || 0 },
+  { id: 'precoce', tier: 'oro', name: 'Talento precoce', text: 'Evolvi il tuo eroe già sul Ponte I.' },
+  // vincere in un modo preciso
+  { id: 'grazia', tier: 'argento', name: 'Colpo di grazia', text: 'Dai il colpo finale al Boss con l\'abilità speciale.' },
+  { id: 'forma', tier: 'argento', name: 'In perfetta forma', text: 'Sconfiggi il Boss con i PV al massimo.' },
+  { id: 'leggero', tier: 'oro', name: 'Viaggiatore leggero', text: 'Sconfiggi il Boss senza nessun Reperto equipaggiato.' },
+  { id: 'roccia', tier: 'oro', name: 'Roccia', text: 'Sconfiggi il Boss senza mai scendere sotto metà PV in tutta la missione.' },
+  { id: 'collasso', tier: 'argento', name: 'Ultimo in piedi', text: 'Vinci l\'Arena dopo che ha iniziato a collassare.' },
+  { id: 'arenaperfetta', tier: 'oro', name: 'Imbattibile', text: 'Vinci l\'Arena con i PV al massimo.' },
   { id: 'platino', tier: 'platino', name: 'Zoonauta di Platino', text: 'Ottieni tutti gli altri trofei.' },
 ];
 
@@ -43,6 +63,7 @@ let D = load();
 function save() { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { /* ignora */ } }
 
 export const has = (id) => !!D.got[id];
+export const bestMission = () => D.st.bestMission || 1;
 export const stats = () => D.st;
 export const count = () => TROPHIES.filter((t) => D.got[t.id]).length;
 export const progress = (t) => (t.goal ? Math.min(t.goal, t.prog(D.st)) : (D.got[t.id] ? 1 : 0));
@@ -58,12 +79,21 @@ export function track(ev, x = {}) {
     case 'kill': st.kills += x.n || 1; break;
     case 'room': give('primi', out); if (x.ponte >= 3 && x.noDamage) give('graffio', out); break;
     case 'ponte': give('ponte1', out); break;
-    case 'evolve': give('evo', out); addTo(st.evoHeroes, x.hero); break;
-    case 'merge': give('fabbro', out); break;
+    case 'evolve': give('evo', out); addTo(st.evoHeroes, x.hero); if (x.ponte === 1) give('precoce', out); break;
+    case 'merge': give('fabbro', out); st.merges = (st.merges || 0) + 1; break;
+    case 'mission': if (x.n >= 2) give('missione2', out); if (x.n >= 3) give('missione3', out); if (x.n >= 5) give('missione5', out); if (x.n >= 10) give('missione10', out); st.bestMission = Math.max(st.bestMission || 1, x.n); break;
+    case 'px': if (x.px >= 9) give('paperone', out); break;
+    case 'fulmine': give('fulmine', out); break;
+    case 'boom': give('boom', out); break;
+    case 'run': if (x.buys >= 3) give('cliente', out); if (x.altar >= 3) give('devoto', out); break;
     case 'buy': give('affare', out); break;
     case 'bossArrive': if (x.arma2 && x.corazza2) give('arsenale', out); break;
     case 'win':
-      if (x.arena) { give('arena', out); break; }
+      if (x.arena) { give('arena', out); if (x.collapse) give('collasso', out); if (x.full) give('arenaperfetta', out); break; }
+      if (x.finisher) give('grazia', out);
+      if (x.full) give('forma', out);
+      if (x.noEq) give('leggero', out);
+      if (x.rock) give('roccia', out);
       give('boss1', out); addTo(st.bossWins, x.bossId); addTo(st.heroWins, x.hero);
       if (x.players > 1) give('coop', out);
       if (!x.socUsed) give('nosoc', out);

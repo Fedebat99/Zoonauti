@@ -45,7 +45,7 @@ export function newGame(list, opts = {}) {
       items: shuffle([...ITEM_DECK]), alarms: shuffle(ALARMS.map((a) => a.id)),
       minorD: [], eliteD: [], itemsD: [], alarmsD: [],
     },
-    bossId: pick(Object.keys(BOSSES)), bossRoom: null, mods: {}, modSeq: 0, solo: list.length === 1, soccorsi: mode === 'versus' ? 0 : [1, 1, 1, 1][list.length - 1],
+    mission: 1, bossId: pick(Object.keys(BOSSES)), bossRoom: null, mods: {}, modSeq: 0, solo: list.length === 1, soccorsi: mode === 'versus' ? 0 : [1, 1, 1, 1][list.length - 1],
   };
   for (const e of list) {
     const f = HEROES[e.hero].base;
@@ -199,9 +199,13 @@ export function reachable(s, p, room, budget) {
 
 // ---------- nemici ----------
 const edef = (e) => (e.boss ? BOSSES[e.bossId] : ENEMIES[e.type]);
+// livello di difficoltà delle missioni infinite: 0 nella prima, +1 a ogni Boss sconfitto
+export const missionLevel = (s) => Math.max(0, (s.mission || 1) - 1);
 export function enemyStats(s, room, e) {
   const d = edef(e);
   const st = { vel: d.vel, att: d.att, dif: d.dif, gitt: d.gitt };
+  const ml = missionLevel(s);
+  if (ml) { st.att += ml; st.dif += Math.floor(ml / 2); }
   const bonus = e.boss ? 0 : 2 * (s.ponte - 1); // più forti a ogni Ponte
   st.att += bonus;
   if (e.boss && room.team > 1) { st.att += 2 * (room.team - 1); st.dif += room.team > 2 ? 1 : 0; } // in squadra il Boss picchia più forte
@@ -231,7 +235,8 @@ function spawnEnemy(s, room, type, near, boss = false) {
   const pos = nearestFree(room, near || room.artigli[color] || [2, 0]);
   if (!pos) return null;
   const d = ENEMIES[type];
-  const pv = d.pv + (s.ponte >= 3 && d.tier === 'minore' ? 1 : 0);
+  const ml = missionLevel(s);
+  const pv = d.pv + (s.ponte >= 3 && d.tier === 'minore' ? 1 : 0) + (d.tier === 'elite' ? Math.ceil(ml / 2) : Math.floor(ml / 2));
   const e = { uid: uidSeq++, type, color, pos, pv, pvMax: pv, skip: false };
   room.enemies.push(e);
   if (d.tamer) {
@@ -252,7 +257,7 @@ function spawnFromDeck(s, room, tier, near) {
   if (ENEMIES[type].pack) spawnEnemy(s, room, type, e.pos);
   return e;
 }
-const tierFor = (s, color) => (s.ponte === 1 ? 'minor' : s.ponte === 2 ? (color === 'R' ? 'elite' : 'minor') : (color === 'G' ? 'minor' : 'elite'));
+const tierFor = (s, color) => { const pn = Math.min(3, s.ponte + missionLevel(s)); return pn === 1 ? 'minor' : pn === 2 ? (color === 'R' ? 'elite' : 'minor') : (color === 'G' ? 'minor' : 'elite'); };
 
 // ---------- Reperti ----------
 function drawItem(s, p, silent = false, depth = 0) {
@@ -370,7 +375,10 @@ function damageEnemy(s, room, e, dmg, p, source) {
   if (e.boss) {
     log(s, `${name} subisce ${dmg} ${dmg > 1 ? 'danni' : 'danno'} (${Math.max(0, e.pv)} PV).`, p && p.id);
     checkBossPhase(s, room);
-    if (e.pv <= 0) { s.phase = 'won'; log(s, `${name} è sconfitto! L'Arca è vostra!`); }
+    if (e.pv <= 0) {
+      if (s.solo) { s.phase = 'mission'; log(s, `${name} è sconfitto! Missione ${s.mission} completata!`); }
+      else { s.phase = 'won'; log(s, `${name} è sconfitto! L'Arca è vostra!`); }
+    }
     return e.pv <= 0;
   }
   if (e.pv > 0) { log(s, `${name} subisce ${dmg} ${dmg > 1 ? 'danni' : 'danno'} (${e.pv} PV).`, p && p.id); return false; }
@@ -557,8 +565,25 @@ function monsterPhase(s, room) {
   if (boss && s.bossId === 'regina' && room.phase2 && boss.pv > 0) boss.pv = Math.min(boss.pvMax, boss.pv + 1);
 }
 
+export const ARENA_COLLAPSE = 5; // dal round 5 l'Arena collassa
+function arenaCollapse(s, room) {
+  const r = room.round; if (r < ARENA_COLLAPSE - 2) return;
+  if (r < ARENA_COLLAPSE) { log(s, `Attenzione: tra ${ARENA_COLLAPSE - r} ${ARENA_COLLAPSE - r > 1 ? 'round' : 'round'} l'Arena inizia a collassare!`); return; }
+  const dmg = r >= ARENA_COLLAPSE + 4 ? 2 : 1;
+  const alive = s.players.filter((x) => !x.ko);
+  log(s, `L'Arena collassa: ognuno perde ${dmg} PV (la Difesa non conta).`);
+  if (alive.every((q) => q.pv <= dmg)) {
+    // tutti cadrebbero insieme: vince chi ha più PV, poi chi ha inflitto più danni
+    alive.sort((a, b) => b.pv - a.pv || (b.dealt || 0) - (a.dealt || 0));
+    for (const q of alive.slice(1)) { q.pv = 0; q.ko = true; delete room.heroPos[q.id]; }
+    s.phase = 'won'; s.winner = alive[0].id; log(s, `${alive[0].name} resiste per ultimo e vince l'Arena!`);
+    return;
+  }
+  for (const q of alive) { if (s.phase !== 'boss') break; damageHero(s, q, dmg, room); }
+}
 function newRound(s, room, pids) {
   room.round++;
+  if (s.arena) { arenaCollapse(s, room); if (s.phase !== 'boss') return; }
   for (const k of Object.keys(room.flags)) if (k.startsWith('mirror')) delete room.flags[k];
   for (const pid of pids) {
     const p = findPlayer(s, pid);
@@ -701,7 +726,7 @@ function startBoss(s) {
   const room = buildRoom(BOSS_ROOM); room.boss = true;
   const team = alivePlayers(s);
   const n = team.length; const B = BOSSES[s.bossId];
-  const pv = B.pv + Math.round(B.pvPer * n * (1 + 0.25 * (n - 1))); // in squadra il Boss è più robusto
+  const pv = Math.round((B.pv + B.pvPer * n * (1 + 0.25 * (n - 1))) * (1 + 0.3 * missionLevel(s))); // in squadra e a ogni missione il Boss è più robusto
   const boss = { uid: uidSeq++, boss: true, bossId: s.bossId, color: 'B', pos: [2, 0], pv, pvMax: pv, skip: false };
   room.enemies.push(boss);
   const cols = n === 1 ? [2] : n === 2 ? [1, 3] : n === 3 ? [1, 2, 3] : [0, 1, 3, 4];
@@ -754,6 +779,7 @@ function arenaAbility(s, p, room, a) {
   if (!q || q.ko || !rivalTargets(s, p).includes(q.id)) return 'Scegli un rivale in gittata e in vista.';
   const n = p.evo ? 2 : 1;
   log(s, `${p.name} usa ${heroForm(p).ability.name} su ${q.name}: ${n} ${n > 1 ? 'danni' : 'danno'}.`, p.id);
+  p.dealt = (p.dealt || 0) + n;
   damageHero(s, q, n, room);
 }
 function passBossTurn(s, room) {
@@ -785,8 +811,21 @@ function checkBossPhase(s, room) {
 }
 
 // ---------- azioni ----------
+function nextMission(s) {
+  const last = s.bossId;
+  s.mission = (s.mission || 1) + 1; s.ponte = 1; s.bossRoom = null; s.phase = 'explore';
+  const ids = Object.keys(BOSSES).filter((b) => b !== last); s.bossId = pick(ids.length ? ids : Object.keys(BOSSES));
+  s.soccorsi = Math.max(s.soccorsi, 1);
+  for (const p of s.players) { p.pv = pvMax(p); p.oss = OXYGEN_PER_DECK; p.done = 0; p.room = null; p.pending = null; p.ko = false; startChoice(s, p); }
+  log(s, `Missione ${s.mission}: una nuova Arca, nemici più forti (Attacco +${missionLevel(s)}). PV pieni e 1 Soccorso pronto.`);
+}
 export function apply(s, pid, a) {
   const p = findPlayer(s, pid);
+  if (p && s.phase === 'mission') {
+    if (a.type === 'nextMission') { nextMission(s); return null; }
+    if (a.type === 'endRun') { s.phase = 'won'; log(s, `Avventura conclusa alla Missione ${s.mission}.`); return null; }
+    return 'Scegli se continuare.';
+  }
   if (!p || s.phase === 'lost' || s.phase === 'won') return 'Partita finita.';
   let r;
   try { r = act(s, p, a) || null; } catch (err) { console.error(err); return 'Azione non valida.'; }
@@ -884,6 +923,7 @@ function act(s, p, a) {
       if (t.att < cost) return `Servono ${cost} punti Attacco.`;
       t.att -= cost; if (eqOf(p, 'artigli')) t.art = true;
       log(s, `${p.name} colpisce ${q.name} (Difesa ${heroDefense(s, q)}): 1 danno.`, p.id);
+      p.dealt = (p.dealt || 0) + 1;
       damageHero(s, q, 1, room);
       return;
     }

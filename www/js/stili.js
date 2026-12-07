@@ -1,7 +1,7 @@
 // Zoonauti – stili delle schermate aggiunte (Ascensore, carosello degli eroi, modalità, Arena, trofei, tutorial).
 // Vengono aggiunti alla pagina all'avvio, dopo gli altri fogli di stile.
 const CSS = `
-body.onhome::after { content: 'Versione 2.8 · 7 dic'; }
+body.onhome::after { content: 'Versione 2.9 · 7 dic'; }
 body.onhome.v2home::after { display: none; }
 .mh-ver { text-align: center; font-size: 11px; color: #6E7F9C; letter-spacing: .06em; }
 
@@ -137,6 +137,13 @@ body.onhome #bgpic::after { background: radial-gradient(ellipse at 50% 30%, rgba
 .g-foe.rival small { display: block; color: var(--muted); font-size: 11px; }
 .g-foe.rival { flex-wrap: wrap; }
 .bossintro.arena p { color: #DDE6F2; margin: 0 0 14px; line-height: 1.45; }
+
+/* missioni infinite */
+.mission-end h1 { font-size: 30px; }
+.mission-boss { display: block; width: 62%; max-width: 260px; margin: -6px auto -10px; filter: drop-shadow(0 8px 14px rgba(0,0,0,.6)) grayscale(.3) brightness(.85); }
+/* Arena: collasso */
+.collapse { margin: 4px 0 6px; padding: 6px 10px; border-radius: 10px; font-size: 12px; font-weight: 700; text-align: center; color: #FFD56B; background: rgba(255,213,107,.08); border: 1px solid rgba(255,213,107,.3); }
+.collapse.on { color: #fff; background: linear-gradient(90deg, #8A1E2E, #C2453A); border-color: #05080F; animation: tutpulse 1.4s ease-in-out infinite; }
 
 /* menu: tutorial e trofei */
 .home2 { gap: 8px; }
