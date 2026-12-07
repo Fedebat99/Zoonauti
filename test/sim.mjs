@@ -1,7 +1,7 @@
 // Simulazione di molte partite con giocatori automatici, per controllare regole e bilanciamento.
 // Uso: N=400 P=2 H=ursa node test/sim.mjs
 import { newGame, apply, roomOf, reachable, heroStats, attackTargets, isMyTurn, K, dist, rng, heroForm, heroTotals, attackCost, pvMax, inCombat, los } from '../www/js/engine.js';
-import { STAT_MAX, ENEMIES } from '../www/js/data.js';
+import { STAT_MAX, ENEMIES, ITEMS } from '../www/js/data.js';
 const heroes = ['ursa', 'rakka', 'vex', 'kiro', 'strix', 'pell', 'gekk', 'brann'];
 
 const okFrom = (s, room, st, c, e) => rng(c, e.pos) <= (e.boss && s.bossId === 'sssyra' && room.phase2 ? Math.min(3, st.gitt) : st.gitt) && los(room, c, e.pos);
@@ -32,7 +32,19 @@ function bot(s, p) {
       }
       return { type: 'answer', heal: true };
     }
+    if (p.pending.type === 'drop') {
+      const loose = p.items.map((x, i) => [x, i]).filter(([x]) => !x.eq && ITEMS[x.id].type !== 'chiave');
+      loose.sort((a, b) => ITEMS[a[0].id].value - ITEMS[b[0].id].value);
+      return { type: 'answer', idx: loose[0][1] };
+    }
     return { type: 'answer', yes: false };
+  }
+  // equipaggia i Reperti migliori (nulla si equipaggia da solo)
+  for (let i = 0; i < p.items.length; i++) {
+    const it = p.items[i]; const ty = ITEMS[it.id].type;
+    if (it.eq || !['arma', 'corazza', 'artefatto'].includes(ty)) continue;
+    const cur = p.items.find((x) => x.eq && ITEMS[x.id].type === ty);
+    if (!cur || ITEMS[cur.id].value < ITEMS[it.id].value) return { type: 'equip', idx: i };
   }
   if (!p.evo && p.scint >= 4 && (s.phase !== 'boss' || isMyTurn(s, p))) return { type: 'evolve' };
   if (s.phase === 'explore' && p.stage === 'choose') return { type: 'choose', mod: p.choices[0] };

@@ -13,10 +13,10 @@ body.pics .home-art { display: none; }
 
 /* pedine dei nemici: il personaggio esce dal cerchio */
 .fig.enemy.art { background: radial-gradient(circle at 50% 60%, color-mix(in srgb, var(--ec) 45%, #0B0F1A), #0B0F1A 75%); }
-.fig img.tok { position: absolute; left: 50%; bottom: 0; width: 142%; height: 142%; object-fit: contain; object-position: 50% 100%;
+.fig img.tok { position: absolute; left: 50%; bottom: -4%; width: 168%; height: 168%; object-fit: contain; object-position: 50% 100%;
   transform: translateX(-50%); pointer-events: none; filter: drop-shadow(0 2px 0 rgba(0,0,0,.7)); z-index: 1;
   animation: idlebob-pic 2.6s ease-in-out infinite; animation-delay: calc(var(--ph, 0s) + var(--o, 0s)); transform-origin: 50% 100%; }
-.fig.boss img.tok { width: 112%; height: 112%; bottom: -6%; animation-duration: 3.4s; filter: drop-shadow(0 0 8px rgba(242,165,65,.6)); }
+.fig.boss img.tok { width: 140%; height: 140%; bottom: -20%; animation-duration: 3.4s; filter: drop-shadow(0 0 8px rgba(242,165,65,.6)); }
 .fig.boss.art { background: #0B0F1A; }
 .fig.drone.art:has(img) { background: transparent; border: none; box-shadow: none; width: 70%; }
 .fig.drone img.tok { position: static; transform: none; width: 100%; height: 100%; animation: objfloat 3s ease-in-out infinite; }
@@ -24,6 +24,8 @@ body.pics .home-art { display: none; }
 @keyframes idlebob-pic { 0%, 100% { transform: translateX(-50%) translateY(0) scaleY(1); } 50% { transform: translateX(-50%) translateY(-3%) scaleY(1.02); } }
 
 /* schede dei nemici sotto la griglia e nella scheda grande */
+.g-foe-art { width: 54px; height: 54px; }
+.g-foes.three .g-foe-art { width: 46px; height: 46px; }
 .g-foe-art > img, .foe-art > img { width: 100%; height: 100%; object-fit: contain; display: block; border-radius: 50%;
   background: radial-gradient(circle at 50% 60%, color-mix(in srgb, var(--ec) 40%, #0B0F1A), #0B0F1A 75%); }
 
@@ -56,4 +58,14 @@ body.pics .home-art { display: none; }
 @keyframes bossin { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; transform: none; } }
 
 /* numero di versione nel menu */
-body.onhome::after { content: 'Versione 2.3 · 6 dic'; }
+body.onhome::after { content: 'Versione 2.4 · 7 dic'; }
+
+/* tipo del Reperto: Arma, Corazza, Artefatto, Consumabile, Chiave */
+.itag { display: inline-block; vertical-align: 2px; margin-left: 4px; padding: 1px 6px; border-radius: 6px; font-size: 10px; font-weight: 800;
+  letter-spacing: .03em; text-transform: uppercase; color: #0B0F1A; background: #9FB0C8; }
+.itag.ty-arma { background: #FF8A6B; }
+.itag.ty-corazza { background: #6BB8FF; }
+.itag.ty-artefatto { background: #C9A2FF; }
+.itag.ty-consumabile { background: #7FE0A6; }
+.itag.ty-chiave { background: #F2C94C; }
+.modal .item .bag-ic { flex: none; margin-right: 8px; }
