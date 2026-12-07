@@ -754,7 +754,11 @@ function viewModal(me) {
     }
     if (me.pending.type === 'altare') return modal(`<div class="kicker">Altare dei Precursori</div><p>Vuoi offrire 2 PV per ottenere una Scintilla?</p><div class="row"><button class="btn primary" data-act="ans-yes" style="flex:1">Offri 2 PV</button><button class="btn" data-act="ans-no" style="flex:1">No</button></div>`, false);
     if (me.pending.type === 'shopItem') {
-      return modal(`<div class="kicker">Il Pangolino ti mostra</div>${me.pending.options.map((id, i) => { const it = ITEMS[id]; const cost = Math.max(1, it.value - (me.hero === 'brann' ? 1 : 0)); return `<div class="item"><div><div class="iname">${it.name}</div><div class="itext">${it.text}</div></div><button class="btn small primary" data-act="buy-item" data-i="${i}" ${me.px >= cost ? '' : 'disabled'}>${cost} PX</button></div>`; }).join('')}<button class="btn" data-act="buy-none" style="width:100%;margin-top:12px">Non compro</button>`, false);
+      return modal(`<div class="kicker">Il Pangolino ti mostra</div><p class="muted">Hai ${me.px} PX. Finché resti in questa stanza la merce non cambia.</p>${me.pending.options.map((id, i) => { const it = ITEMS[id]; const cost = Math.max(1, it.value - (me.hero === 'brann' ? 1 : 0)); return `<div class="item"><i class="bag-ic ${PX.itemImg(id) ? 'has-pic' : ''}">${PX.itemImg(id) || UI[TYPE_ICON[it.type]] || ''}</i><div style="flex:1;min-width:0"><div class="iname">${it.name} ${typeTag(it.type)}</div><div class="itext">${it.text}</div></div><button class="btn small primary" data-act="buy-item" data-i="${i}" ${me.px >= cost ? '' : 'disabled'}>${cost} PX</button></div>`; }).join('')}<button class="btn" data-act="buy-none" style="width:100%;margin-top:12px">Chiudi</button>`, false);
+    }
+    if (me.pending.type === 'drop') {
+      const list = me.items.map((it, i) => [it, i]).filter(([it]) => ITEMS[it.id].type !== 'chiave');
+      return modal(`<div class="kicker">Zaino pieno</div><p>Hai più Reperti di quanti ne puoi portare: scegli tu quale lasciare.</p>${list.map(([it, i]) => { const d = ITEMS[it.id]; return `<div class="item"><i class="bag-ic ${PX.itemImg(it.id) ? 'has-pic' : ''}">${PX.itemImg(it.id) || UI[TYPE_ICON[d.type]] || ''}</i><div style="flex:1;min-width:0"><div class="iname">${d.name} ${typeTag(d.type)}${it.eq ? ' <small>(equipaggiato)</small>' : ''}</div><div class="itext">${d.text}</div></div><button class="btn small warn" data-act="drop-item" data-i="${i}">Lascia</button></div>`; }).join('')}`, false);
     }
   }
   if (!m) return '';
@@ -763,7 +767,7 @@ function viewModal(me) {
   if (m === 'shop') return modal(`<div class="kicker">Pangolino mercante</div><p class="muted">Hai ${me.px} PX.</p>
     <div class="item"><div><div class="iname">Riposo rapido</div><div class="itext">Recuperi 2 PV</div></div><button class="btn small primary" data-act="buy" data-w="heal" ${me.px >= 1 ? '' : 'disabled'}>1 PX</button></div>
     <div class="item"><div><div class="iname">Ossigeno</div><div class="itext">Ossigeno +2</div></div><button class="btn small primary" data-act="buy" data-w="oss" ${me.px >= 1 ? '' : 'disabled'}>1 PX</button></div>
-    <div class="item"><div><div class="iname">Reperto</div><div class="itext">Vedi 2 Reperti e compra quello che vuoi</div></div><button class="btn small primary" data-act="buy" data-w="item">Guarda</button></div>
+    <div class="item"><div><div class="iname">Reperti</div><div class="itext">Il Mercante ha 5 Reperti in vendita, sempre gli stessi finché resti nella stanza</div></div><button class="btn small primary" data-act="buy" data-w="item">Guarda</button></div>
     <p class="sub">Per vendere un Reperto (1 PX) aprilo dallo Zaino.</p><button class="btn" data-act="close" style="width:100%">Chiudi</button>`);
   if (m === 'heal-target') return modal(`<div class="kicker">Chi vuoi curare?</div>${S.state.players.filter((p) => !p.ko).map((p) => `<div class="item"><div class="iname">${esc(p.name)} · ${E.heroName(p)}</div><button class="btn small primary" data-act="heal-to" data-id="${esc(p.id)}">♥ ${p.pv}</button></div>`).join('')}<button class="btn" data-act="close" style="width:100%;margin-top:12px">Annulla</button>`);
   if (m === 'rules') return modal(viewRules());
@@ -807,7 +811,7 @@ function viewBag(me) {
     if (onShop && !key) b += `<button class="btn small warn" data-act="sell" data-i="${i}">Vendi 1 PX</button>`;
     if (canGive && !key) b += allies.map((a) => `<button class="btn small" data-act="give" data-i="${i}" data-to="${esc(a.id)}">Dai a ${esc(a.name)}</button>`).join('');
     if (!key) b += `<button class="btn small" data-act="discard" data-i="${i}" aria-label="Scarta">Scarta</button>`;
-    return `<div class="bag-item ${it.eq ? 'eq' : ''}"><i class="bag-ic ${PX.itemImg(it.id) ? 'has-pic' : ''}">${PX.itemImg(it.id) || UI[TYPE_ICON[d.type]] || ''}</i><div class="bag-body"><b>${d.name}</b><small>${d.text}</small>${b ? `<div class="bag-btns">${b}</div>` : ''}</div></div>`;
+    return `<div class="bag-item ${it.eq ? 'eq' : ''}"><i class="bag-ic ${PX.itemImg(it.id) ? 'has-pic' : ''}">${PX.itemImg(it.id) || UI[TYPE_ICON[d.type]] || ''}</i><div class="bag-body"><b>${d.name} ${typeTag(d.type)}</b><small>${d.text}</small>${b ? `<div class="bag-btns">${b}</div>` : ''}</div></div>`;
   };
   const slot = (ty, label) => {
     const i = me.items.findIndex((x) => x.eq && ITEMS[x.id].type === ty);
@@ -817,10 +821,10 @@ function viewBag(me) {
   const keys = me.items.map((it, i) => [it, i]).filter(([it]) => it.id === 'chiave');
   return `<div class="kicker">Zaino di ${esc(E.heroName(me))}</div>
     <div class="bag-sec">Equipaggiati</div>${slot('arma', 'Arma')}${slot('corazza', 'Corazza')}${slot('artefatto', 'Artefatto')}
-    <div class="bag-sec">Nello zaino <small>${loose.length}/2 posti</small></div>
+    <div class="bag-sec">Nello zaino <small>${loose.length}/${E.BAG_SLOTS} posti · nulla si equipaggia da solo</small></div>
     ${loose.length ? loose.map(([it, i]) => card(it, i)).join('') : '<p class="sub">Nessun oggetto: raccogli scrigni e Reperti nelle stanze.</p>'}
     ${keys.length ? `<div class="bag-sec">Chiavi <small>non occupano posto</small></div>${card(keys[0][0], keys[0][1]).replace('</b>', ` ×${keys.length}</b>`)}` : ''}
-    <p class="sub">Usare ed equipaggiare non costa punti. Gli oggetti consumati spariscono da soli.</p>
+    <p class="sub">Equipaggia tu armi, corazze e artefatti: senza equipaggiarli non hanno effetto. Usare ed equipaggiare non costa punti. Solo i consumabili usati spariscono.</p>
     <button class="btn" data-act="close" style="width:100%;margin-top:8px">Chiudi</button>`;
 }
 function viewSparks(me) {
@@ -1034,7 +1038,7 @@ function viewStore() {
   if (tab === 'items') {
     body = `<p class="sub">Ogni Reperto che trovi in partita resta registrato qui. Quelli con il lucchetto non li hai ancora trovati.</p><div class="itemgrid">${Object.entries(ITEMS).map(([id, d]) => {
       const f = P.isFound(id);
-      return `<div class="sitem ${f ? '' : 'locked'}"><i class="bag-ic ${f && PX.itemImg(id) ? 'has-pic' : ''}">${f ? PX.itemImg(id) || UI[TYPE_ICON[d.type]] || '' : LOCK}</i><div><b>${f ? esc(d.name) : '???'}</b><small>${f ? esc(d.text) : `${esc(TYPE_NAME[d.type] || 'Reperto')} · trovalo negli scrigni, dal Mercante o nelle stanze`}</small></div></div>`;
+      return `<div class="sitem ${f ? '' : 'locked'}"><i class="bag-ic ${f && PX.itemImg(id) ? 'has-pic' : ''}">${f ? PX.itemImg(id) || UI[TYPE_ICON[d.type]] || '' : LOCK}</i><div><b>${f ? esc(d.name) : '???'} ${typeTag(d.type)}</b><small>${f ? esc(d.text) : 'Trovalo negli scrigni, dal Mercante o nelle stanze'}</small></div></div>`;
     }).join('')}</div>`;
   } else {
     const cell = (r) => {
@@ -1058,6 +1062,7 @@ function viewStore() {
     ${tabs}<div class="card">${body}</div></div>`;
 }
 const TYPE_NAME = { arma: 'Arma', corazza: 'Corazza', artefatto: 'Artefatto', consumabile: 'Consumabile', chiave: 'Chiave' };
+const typeTag = (t) => `<span class="itag ty-${t}">${TYPE_NAME[t] || 'Reperto'}</span>`;
 
 // ---------- animazioni ----------
 const reduceMotion = (() => { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } })();
@@ -1358,6 +1363,7 @@ function handle(act, ds) {
     case 'ans-no': return send({ type: 'answer', yes: false });
     case 'buy-item': return send({ type: 'answer', pick: Number(ds.i) });
     case 'buy-none': return send({ type: 'answer' });
+    case 'drop-item': return send({ type: 'answer', idx: Number(ds.i) });
     case 'buy': if (ds.w === 'item') S.ui.modal = null; return send({ type: 'shop', what: ds.w });
     case 'sell': return send({ type: 'shop', what: 'sell', idx: Number(ds.i) });
     case 'equip': return send({ type: 'equip', idx: Number(ds.i) });

@@ -52,7 +52,12 @@ export function newGame(list) {
       ambush: 0, pending: null, sparkMod: false, pxMod: 0, ko: false, weaponOff: false });
   }
   log(s, 'Gli Zoonauti salgono a bordo dell\'Arca. Ponte I.');
-  for (const p of s.players) { drawItem(s, p, true); startChoice(s, p); }
+  for (const p of s.players) {
+    drawItem(s, p, true);
+    // il Reperto di partenza è già indossato
+    const st = p.items[0]; if (st && ['arma', 'corazza', 'artefatto'].includes(ITEMS[st.id].type)) st.eq = true;
+    startChoice(s, p);
+  }
   return s;
 }
 
@@ -237,22 +242,16 @@ function drawItem(s, p, silent = false, depth = 0) {
     return drawItem(s, p, silent, depth + 1);
   }
   const entry = { id, eq: false, ex: false };
-  if (['arma', 'corazza', 'artefatto'].includes(it.type) && !p.items.some((x) => x.eq && ITEMS[x.id].type === it.type)) entry.eq = true;
   p.items.push(entry);
   trimItems(s, p);
-  if (!silent) log(s, `${p.name} trova: ${it.name}.`, p.id);
+  if (!silent) log(s, `${p.name} trova: ${it.name}${['arma', 'corazza', 'artefatto'].includes(it.type) ? ' (equipaggialo dallo Zaino)' : ''}.`, p.id);
 }
 const isKey = (x) => ITEMS[x.id].type === 'chiave';
+export const BAG_SLOTS = 2; // posti nello zaino per i Reperti non equipaggiati (le chiavi non occupano posto)
+export const looseItems = (p) => p.items.filter((x) => !x.eq && !isKey(x));
+// nessun Reperto sparisce da solo: se lo zaino è troppo pieno il giocatore sceglie cosa lasciare
 function trimItems(s, p) {
-  let loose = p.items.filter((x) => !x.eq && !isKey(x));
-  while (loose.length > 2) {
-    loose.sort((a, b) => ITEMS[a.id].value - ITEMS[b.id].value);
-    const drop = loose[0];
-    p.items.splice(p.items.indexOf(drop), 1);
-    s.decks.itemsD.push(drop.id);
-    log(s, `Zaino pieno: ${p.name} lascia ${ITEMS[drop.id].name}.`, p.id);
-    loose = p.items.filter((x) => !x.eq && !isKey(x));
-  }
+  if (looseItems(p).length > BAG_SLOTS && !p.pending) p.pending = { type: 'drop' };
 }
 // un oggetto usato o consumato sparisce dallo zaino (e torna negli scarti, tranne le chiavi)
 function removeItem(s, p, entry) { const i = p.items.indexOf(entry); if (i < 0) return; p.items.splice(i, 1); if (!isKey(entry)) s.decks.itemsD.push(entry.id); }
@@ -611,6 +610,7 @@ function enterCell(s, p, room, c) {
 
 function exitRoom(s, p) {
   const room = p.room;
+  if (room.stock) { for (const ids of Object.values(room.stock)) for (const id of ids) s.decks.itemsD.push(id); room.stock = null; }
   if (s.mods && s.mods[room.mod]) delete s.mods[room.mod]; else s.decks.modules.push(room.mod);
   if (p.hero === 'vex' && room.hadCombat && !room.tookDamage[p.id]) spark(s, p, 'nessun graffio');
   p.room = null; p.done++;
@@ -666,7 +666,10 @@ function checkBossPhase(s, room) {
 export function apply(s, pid, a) {
   const p = findPlayer(s, pid);
   if (!p || s.phase === 'lost' || s.phase === 'won') return 'Partita finita.';
-  try { return act(s, p, a) || null; } catch (err) { console.error(err); return 'Azione non valida.'; }
+  let r;
+  try { r = act(s, p, a) || null; } catch (err) { console.error(err); return 'Azione non valida.'; }
+  for (const q of s.players) trimItems(s, q); // zaino troppo pieno: chiede cosa lasciare appena non c'è un'altra scelta in sospeso
+  return r;
 }
 
 export function isMyTurn(s, p) {
@@ -847,26 +850,40 @@ function answer(s, p, a) {
     if (a.yes) { log(s, `${p.name} offre 2 PV all'Altare.`, p.id); damageHero(s, p, 2, room); if (s.phase !== 'lost') spark(s, p, 'Altare', true); }
     return;
   }
+  if (pd.type === 'drop') {
+    const it = p.items[a.idx];
+    if (!it || isKey(it)) return 'Scegli il Reperto da lasciare.';
+    removeItem(s, p, it); log(s, `Zaino pieno: ${p.name} lascia ${ITEMS[it.id].name}.`, p.id);
+    p.pending = null; trimItems(s, p); return;
+  }
   if (pd.type === 'shopItem') {
     if (a.pick != null) {
       const id = pd.options[a.pick]; const cost = Math.max(1, ITEMS[id].value - (p.hero === 'brann' ? 1 : 0));
       if (p.px < cost) return 'PX insufficienti.';
       p.px -= cost; p.items.push({ id, eq: false, ex: false });
-      const ty = ITEMS[id].type; if (['arma', 'corazza', 'artefatto'].includes(ty) && !p.items.some((x) => x.eq && ITEMS[x.id].type === ty)) p.items[p.items.length - 1].eq = true;
-      trimItems(s, p); log(s, `${p.name} compra ${ITEMS[id].name} per ${cost} PX.`, p.id);
-      for (const o of pd.options) if (o !== id) s.decks.itemsD.push(o);
-    } else for (const o of pd.options) s.decks.itemsD.push(o);
+      const stock = room && room.stock && room.stock[pd.cell];
+      if (stock) { const j = stock.indexOf(id); if (j >= 0) stock.splice(j, 1); }
+      log(s, `${p.name} compra ${ITEMS[id].name} per ${cost} PX.`, p.id);
+    }
   }
   p.pending = null;
+  trimItems(s, p);
 }
 
+const SHOP_SIZE = 5;
 function shop(s, p, room, a) {
   if (room.objects[K(room.heroPos[p.id])] !== 'M' || room.inCombat) return 'Il Mercante non è qui.';
   if (a.what === 'heal') { if (p.px < 1) return 'PX insufficienti.'; p.px--; heal(p, 2); log(s, `${p.name} si cura dal Mercante.`, p.id); }
   else if (a.what === 'oss') { if (p.px < 1) return 'PX insufficienti.'; p.px--; p.oss = Math.min(6, p.oss + 2); log(s, `${p.name} compra Ossigeno.`, p.id); }
   else if (a.what === 'item') {
-    const opts = []; for (let i = 0; i < 6 && opts.length < 2; i++) { const id = drawFrom(s, 'items', 'itemsD'); if (!id) break; if (id === 'esca') { s.decks.itemsD.push(id); continue; } opts.push(id); }
-    p.pending = { type: 'shopItem', options: opts };
+    const cell = K(room.heroPos[p.id]);
+    room.stock = room.stock || {};
+    if (!room.stock[cell]) {
+      const opts = []; for (let i = 0; i < 14 && opts.length < SHOP_SIZE; i++) { const id = drawFrom(s, 'items', 'itemsD'); if (!id) break; if (id === 'esca') { s.decks.itemsD.push(id); continue; } opts.push(id); }
+      room.stock[cell] = opts;
+    }
+    if (!room.stock[cell].length) return 'Il Mercante ha venduto tutto.';
+    p.pending = { type: 'shopItem', cell, options: room.stock[cell].slice() };
   } else if (a.what === 'sell') { const it = p.items[a.idx]; if (!it) return; removeItem(s, p, it); gainPx(s, p, 1); log(s, `${p.name} vende ${ITEMS[it.id].name}.`, p.id); }
 }
 
