@@ -470,7 +470,7 @@ function viewHome() {
     </div>
     ${S.err ? `<div class="center" style="color:var(--rosso)">${esc(S.err)}</div>` : ''}
     <div class="mh-foot"><button data-act="rules">${HI.info}Come si gioca</button><button data-act="legend">${HI.grid}Legenda</button></div>
-    <div class="mh-ver">Versione 3.0 · 7 dic</div>
+    <div class="mh-ver">Versione 3.1 · 8 dic</div>
   </div>`;
 }
 function viewSoloPick() {
@@ -942,8 +942,9 @@ function viewModal(me) {
   if (me.pending) {
     if (me.pending.type === 'reward') {
       const f = E.heroForm(me);
+      const allMax = ['vel', 'att', 'dif', 'gitt'].every((k) => f[k] + me.up[k] >= E.statCap(me, k));
       const opts = ['vel', 'att', 'dif', 'gitt'].map((k) => { const v = f[k] + me.up[k]; const max = v >= E.statCap(me, k); return `<button class="btn" data-act="reward" data-k="${k}" ${max ? 'disabled' : ''}>${STAT_LABEL[k]} ${v} → ${max ? 'max 5' : v + 1}</button>`; }).join('') + (me.evo ? '' : '<div class="sub center" style="grid-column:1/-1">Prima dell\'evoluzione ogni statistica arriva al massimo a 5. Dopo l\'evoluzione non ci sono più limiti.</div>');
-      return modal(`<div class="kicker">Stanza conquistata!</div><p>Scegli una ricompensa: potenzia un'abilità <b>oppure</b> curati completamente.</p><div class="rewards">${opts}</div><button class="btn primary" data-act="reward-heal" style="width:100%;margin-top:10px" ${me.pv >= E.pvMax(me) && ['vel', 'att', 'dif', 'gitt'].some((k) => f[k] + me.up[k] < STAT_MAX[k]) ? 'disabled' : ''}>${me.pv >= E.pvMax(me) ? 'PV già al massimo' : `Cura completa (♥ ${me.pv} → ${E.pvMax(me)})`}</button>`, false);
+      return modal(`<div class="kicker">Stanza conquistata!</div><p>Scegli una ricompensa: potenzia un'abilità <b>oppure</b> curati completamente.</p><div class="rewards">${opts}</div>${allMax && !me.evo ? `<button class="btn primary" data-act="reward-spark" style="width:100%;margin-top:10px">Statistiche al massimo: prendi 1 Scintilla ✦ (${me.scint} → ${Math.min(4, me.scint + 1)})</button>` : ''}<button class="btn ${allMax && !me.evo ? '' : 'primary'}" data-act="reward-heal" style="width:100%;margin-top:10px" ${me.pv >= E.pvMax(me) && !allMax ? 'disabled' : ''}>${me.pv >= E.pvMax(me) ? (allMax ? 'Continua (PV già al massimo)' : 'PV già al massimo') : `Cura completa (♥ ${me.pv} → ${E.pvMax(me)})`}</button>`, false);
     }
     if (me.pending.type === 'altare') return modal(`<div class="kicker">Altare dei Precursori</div><p>Vuoi offrire 2 PV per ottenere una Scintilla?</p><div class="row"><button class="btn primary" data-act="ans-yes" style="flex:1">Offri 2 PV</button><button class="btn" data-act="ans-no" style="flex:1">No</button></div>`, false);
     if (me.pending.type === 'shopItem') {
@@ -1114,7 +1115,7 @@ const LEGEND = [
     { k: 'X', name: 'Ostacolo', how: 'Non si attraversa (solo chi vola o salta) e blocca la vista.' },
     { k: 'tW', name: 'Muro', how: 'Come l\'ostacolo: non si passa e non si vede attraverso.' },
     { k: 'tD', name: 'Terreno difficile', how: 'Entrarci costa 2 Velocità in più (non per chi vola).' },
-    { k: 'tV', name: 'Casella contaminata', how: 'Se inizi il turno qui subisci il Contagio: perdi una Scintilla.' },
+    { k: 'tV', name: 'Casella contaminata', how: 'Se inizi il turno qui subisci il Contagio: perdi 1 Ossigeno (senza Ossigeno, 1 danno).' },
     { k: 'tentry', name: 'Ingresso', how: 'La fila in basso: entri nella stanza da qui.' },
   ] },
   { g: 'Figure', items: [
@@ -1586,6 +1587,7 @@ function handle(act, ds) {
     case 'reroll-occhio': return send({ type: 'reroll', via: 'occhio' });
     case 'reward': return send({ type: 'answer', stat: ds.k });
     case 'reward-heal': return send({ type: 'answer', heal: true });
+    case 'reward-spark': return send({ type: 'answer', spark: true });
     case 'm-move': return setMode('move');
     case 'm-ability': return startAbility(me);
     case 'end': S.ui.info = null; S.ui.mode = 'move'; return send({ type: 'end' });

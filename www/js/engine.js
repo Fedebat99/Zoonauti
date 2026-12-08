@@ -333,10 +333,11 @@ function evolve(s, p) {
   if (p.hero === 'pell') { s.soccorsi++; log(s, 'La Lepre Lunare dona alla squadra un Soccorso in più.', p.id); }
   log(s, `✦ ${HEROES[p.hero].name} si evolve in ${HEROES[p.hero].evo.name}!`, p.id);
 }
+// Contagio: brucia 1 Ossigeno (se l'Ossigeno è finito, 1 danno in più). Le Scintille non si perdono più.
 function contagio(s, p) {
-  if (p.evo) return 1;
-  if (p.scint > 1) { p.scint--; log(s, `Contagio: ${p.name} perde una Scintilla.`, p.id); }
-  return 0;
+  if (p.oss > 0) { p.oss--; log(s, `Contagio: ${p.name} perde 1 Ossigeno.`, p.id); return 0; }
+  log(s, `Contagio: ${p.name} è senza Ossigeno e subisce 1 danno in più.`, p.id);
+  return 1;
 }
 function damageHero(s, p, n, room) {
   if (n <= 0 || s.phase === 'lost' || s.phase === 'won') return;
@@ -1025,7 +1026,13 @@ function answer(s, p, a) {
   const pd = p.pending; if (!pd) return;
   const room = roomOf(s, p);
   if (pd.type === 'reward') {
+    const f0 = heroForm(p); const allMax = ['vel', 'att', 'dif', 'gitt'].every((k) => f0[k] + p.up[k] >= statCap(p, k));
     if (a.heal) { p.pv = pvMax(p); log(s, `${p.name} si cura completamente.`, p.id); }
+    else if (a.spark) {
+      // con tutte le statistiche già a 5 la ricompensa diventa una Scintilla
+      if (!allMax || p.evo) return 'Puoi prendere la Scintilla solo con tutte le statistiche al massimo.';
+      spark(s, p, 'ricompensa della stanza', true);
+    }
     else if (['vel', 'att', 'dif', 'gitt'].includes(a.stat)) {
       const f = heroForm(p);
       if (f[a.stat] + p.up[a.stat] >= statCap(p, a.stat)) return 'Questa abilità è già al massimo (5). Evolvi l\'eroe per superare il limite.';

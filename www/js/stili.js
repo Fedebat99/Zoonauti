@@ -1,7 +1,7 @@
 // Zoonauti – stili delle schermate aggiunte (Ascensore, carosello degli eroi, modalità, Arena, trofei, tutorial).
 // Vengono aggiunti alla pagina all'avvio, dopo gli altri fogli di stile.
 const CSS = `
-body.onhome::after { content: 'Versione 3.0 · 7 dic'; }
+body.onhome::after { content: 'Versione 3.1 · 8 dic'; }
 body.onhome.v2home::after { display: none; }
 .mh-ver { text-align: center; font-size: 11px; color: #6E7F9C; letter-spacing: .06em; }
 
